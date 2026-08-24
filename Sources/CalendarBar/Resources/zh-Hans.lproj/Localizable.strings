@@ -23,7 +23,6 @@
 "event.location_suffix" = "，地点 %@";
 "event.accessibility_format" = "%1$@%2$@，%3$@%4$@";
 
-"settings.test_reminder" = "测试提醒岛";
 "settings.calendars" = "日历";
 "settings.select_all" = "全选";
 "settings.selected" = "已选择";
@@ -57,6 +56,3 @@
 "event.remaining_format" = "%1$@ 剩余 %2$@";
 "event.upcoming_format" = "%1$@ %2$@后";
 "reminder.remaining_format" = "剩余 %@";
-
-"preview.title" = "CalendarBar 提醒测试";
-"preview.calendar" = "测试";

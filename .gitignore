@@ -1,6 +1,20 @@
 .DS_Store
 .build/
+.build-native/
 dist/
 DerivedData/
+.swiftpm/
 *.xcuserstate
 xcuserdata/
+*.app
+*.dSYM/
+*.ipa
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
