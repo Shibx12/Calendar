@@ -15,7 +15,6 @@ struct CalendarPopoverView: View {
     @ObservedObject var navigation: PopoverNavigationModel
     @ObservedObject private var preferences: Preferences
     let onPreferredHeightChange: (CGFloat) -> Void
-    let onTestReminder: () -> Void
     let onOpenEvent: (CalendarEvent) -> Void
     @State private var scheduleContentHeight: CGFloat = 0
     @State private var settingsContentHeight: CGFloat = 0
@@ -28,14 +27,12 @@ struct CalendarPopoverView: View {
         service: CalendarService,
         navigation: PopoverNavigationModel,
         onPreferredHeightChange: @escaping (CGFloat) -> Void,
-        onTestReminder: @escaping () -> Void,
         onOpenEvent: @escaping (CalendarEvent) -> Void
     ) {
         self.service = service
         self.navigation = navigation
         preferences = service.preferences
         self.onPreferredHeightChange = onPreferredHeightChange
-        self.onTestReminder = onTestReminder
         self.onOpenEvent = onOpenEvent
     }
 
@@ -48,7 +45,6 @@ struct CalendarPopoverView: View {
                 if navigation.showingSettings {
                     SettingsView(
                         service: service,
-                        onTestReminder: onTestReminder,
                         onSelectCalendar: hideSettings,
                         onContentHeightChange: { height in
                             guard abs(settingsContentHeight - height) >= 1 else { return }
@@ -373,6 +369,7 @@ private struct EventRow: View {
                     Text(event.title)
                         .font(.body.weight(.medium))
                         .lineLimit(1)
+                        .truncationMode(.tail)
 
                     HStack(spacing: 6) {
                         Text(timeLabel)

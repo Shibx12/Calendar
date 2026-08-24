@@ -8,5 +8,13 @@ struct CalendarBarApp: App {
         Settings {
             EmptyView()
         }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button(L10n.text("action.settings")) {
+                    appDelegate.openSettingsPanel()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 }

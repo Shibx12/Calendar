@@ -5,7 +5,6 @@ struct SettingsView: View {
     @ObservedObject var service: CalendarService
     @ObservedObject private var preferences: Preferences
     @StateObject private var loginItemManager = LoginItemManager()
-    let onTestReminder: () -> Void
     let onSelectCalendar: () -> Void
     let onContentHeightChange: (CGFloat) -> Void
     @ScaledMetric(relativeTo: .body) private var numericFieldWidth: CGFloat = 34
@@ -13,13 +12,11 @@ struct SettingsView: View {
 
     init(
         service: CalendarService,
-        onTestReminder: @escaping () -> Void,
         onSelectCalendar: @escaping () -> Void,
         onContentHeightChange: @escaping (CGFloat) -> Void
     ) {
         self.service = service
         preferences = service.preferences
-        self.onTestReminder = onTestReminder
         self.onSelectCalendar = onSelectCalendar
         self.onContentHeightChange = onContentHeightChange
     }
@@ -28,7 +25,6 @@ struct SettingsView: View {
         ScrollView {
             VStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 18) {
-                    actionsGroup
                     calendarsSection
                     displaySection
                     systemSection
@@ -50,16 +46,6 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             loginItemManager.refresh()
-        }
-    }
-
-    private var actionsGroup: some View {
-        SettingsGroup {
-            SettingsActionRow(
-                symbol: "bell",
-                title: L10n.text("settings.test_reminder"),
-                action: onTestReminder
-            )
         }
     }
 

@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
     private var globalClickMonitor: Any?
     private var localEventMonitor: Any?
+    private var preferredPanelHeight: CGFloat = 360
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -68,21 +69,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.animationBehavior = .none
         panel.becomesKeyOnlyIfNeeded = true
         applyPanelAppearance(service.preferences.appearance)
-        panel.contentViewController = NSHostingController(
+        let hostingController = NSHostingController(
             rootView: CalendarPopoverView(
                 service: service,
                 navigation: popoverNavigation,
                 onPreferredHeightChange: { [weak self] height in
                     self?.resizePanel(to: height)
                 },
-                onTestReminder: { [weak self] in
-                    self?.showTestReminder()
-                },
                 onOpenEvent: { [weak self] event in
                     self?.openEventInCalendar(event)
                 }
             )
         )
+        // AppDelegate is the single owner of the panel's size. Allowing the
+        // hosting controller to publish its transient fitting size as well can
+        // race the explicit frame animation during page changes and leave the
+        // window at the old (usually much taller) height.
+        hostingController.sizingOptions = []
+        panel.contentViewController = hostingController
         panel.contentView?.wantsLayer = true
         panel.contentView?.layer?.cornerRadius = 18
         panel.contentView?.layer?.cornerCurve = .continuous
@@ -90,10 +94,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func resizePanel(to requestedHeight: CGFloat) {
+        guard requestedHeight.isFinite, requestedHeight > 0 else { return }
         let screenHeight = statusItem.button?.window?.screen?.visibleFrame.height
             ?? NSScreen.main?.visibleFrame.height
             ?? 900
         let height = min(requestedHeight, floor(screenHeight / 2))
+        preferredPanelHeight = height
         let newSize = NSSize(width: AppLayout.popoverWidth, height: height)
         guard panel.contentLayoutRect.size != newSize else { return }
 
@@ -183,30 +189,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         focusModeMonitor.start()
     }
 
-    private func showTestReminder() {
-        focusModeMonitor.refresh()
-        guard !focusModeMonitor.isFocusActive else {
-            closePanel(animated: false)
-            return
-        }
-        let now = Date()
-        let nearestEvent = service.weekEvents
-            .filter { $0.startDate > now }
-            .min { $0.startDate < $1.startDate }
-        let event = nearestEvent ?? CalendarEvent(
-            id: "calendarbar-preview",
-            title: L10n.text("preview.title"),
-            startDate: now.addingTimeInterval(10 * 60),
-            endDate: now.addingTimeInterval(40 * 60),
-            calendarID: "calendarbar-preview",
-            calendarTitle: L10n.text("preview.calendar"),
-            calendarColor: .systemBlue
-        )
-
-        closePanel(animated: false)
-        reminderIsland.enqueue(ScheduledReminder(event: event, fireDate: now))
-    }
-
     private func openEventInCalendar(_ event: CalendarEvent) {
         closePanel(animated: false)
         if let url = AppleCalendarLink.eventURL(for: event), NSWorkspace.shared.open(url) {
@@ -230,6 +212,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.length = NSStatusItem.variableLength
     }
 
+    func openSettingsPanel() {
+        service.refreshIfStale()
+
+        if panel.isVisible {
+            guard !popoverNavigation.showingSettings else {
+                panel.makeKey()
+                return
+            }
+            withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.34)) {
+                popoverNavigation.showingSettings = true
+            }
+            return
+        }
+
+        // Select the in-popover settings page before presenting so Command-,
+        // never flashes the calendar page or opens the legacy Settings scene.
+        popoverNavigation.showingSettings = true
+        DispatchQueue.main.async { [weak self] in
+            self?.presentPanel()
+        }
+    }
+
     @objc private func togglePanel(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             closePanel(animated: false)
@@ -251,7 +255,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentPanel() {
-        let finalFrame = targetPanelFrame(for: panel.frame.size)
+        // Never reuse panel.frame.size here. It can briefly contain an
+        // in-flight animation's previous page height when the panel is opened
+        // again quickly. Reapply the last validated content height instead.
+        let screenHeight = statusItem.button?.window?.screen?.visibleFrame.height
+            ?? NSScreen.main?.visibleFrame.height
+            ?? 900
+        let height = min(preferredPanelHeight, floor(screenHeight / 2))
+        let size = NSSize(width: AppLayout.popoverWidth, height: height)
+        let finalFrame = targetPanelFrame(for: size)
         let startFrame = finalFrame.offsetBy(dx: 0, dy: 8)
         panel.setFrame(startFrame, display: true)
         panel.alphaValue = 0

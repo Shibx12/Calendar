@@ -23,7 +23,6 @@
 "event.location_suffix" = ", location %@";
 "event.accessibility_format" = "%1$@%2$@, %3$@%4$@";
 
-"settings.test_reminder" = "Test Reminder Island";
 "settings.calendars" = "Calendars";
 "settings.select_all" = "Select All";
 "settings.selected" = "Selected";
@@ -57,6 +56,3 @@
 "event.remaining_format" = "%1$@ %2$@ left";
 "event.upcoming_format" = "%1$@ in %2$@";
 "reminder.remaining_format" = "%@ left";
-
-"preview.title" = "CalendarBar Reminder Test";
-"preview.calendar" = "Test";
