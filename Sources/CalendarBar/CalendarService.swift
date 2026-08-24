@@ -67,7 +67,17 @@ final class CalendarService: ObservableObject {
     var statusText: String {
         guard access == .granted else { return L10n.text("status.calendar_access") }
         guard !menuEvents.isEmpty else { return L10n.text("status.free") }
-        return menuEvents.map { TimelineFormatter.relativeLabel(for: $0, now: now) }.joined(separator: "  ·  ")
+        let titleLimit = TimelineFormatter.menuBarTitleLimit(
+            eventCount: menuEvents.count
+        )
+        return menuEvents.map {
+            TimelineFormatter.relativeLabel(
+                for: $0,
+                now: now,
+                titleLimit: titleLimit
+            )
+        }
+        .joined(separator: "  ·  ")
     }
 
     func requestAccess() {

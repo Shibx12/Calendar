@@ -45,6 +45,44 @@ final class TimelineFormatterTests: XCTestCase {
         XCTAssertEqual(TimelineFormatter.relativeLabel(for: event, now: now), "全天计划")
     }
 
+    func testSingleMenuBarEventAllowsFortyTitleCharacters() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let event = CalendarEvent(
+            id: "single",
+            title: "123456789012345678901234567890123456789012345",
+            startDate: now,
+            endDate: now.addingTimeInterval(3_600),
+            isAllDay: true
+        )
+
+        let limit = TimelineFormatter.menuBarTitleLimit(eventCount: 1)
+
+        XCTAssertEqual(limit, 40)
+        XCTAssertEqual(
+            TimelineFormatter.relativeLabel(for: event, now: now, titleLimit: limit),
+            "123456789012345678901234567890123456789…"
+        )
+    }
+
+    func testMultipleMenuBarEventsLimitEachTitleToTwentyFiveCharacters() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let event = CalendarEvent(
+            id: "multiple",
+            title: "123456789012345678901234567890",
+            startDate: now,
+            endDate: now.addingTimeInterval(3_600),
+            isAllDay: true
+        )
+
+        let limit = TimelineFormatter.menuBarTitleLimit(eventCount: 2)
+
+        XCTAssertEqual(limit, 25)
+        XCTAssertEqual(
+            TimelineFormatter.relativeLabel(for: event, now: now, titleLimit: limit),
+            "123456789012345678901234…"
+        )
+    }
+
     func testStatusUpdatePlannerUsesNextVisibleMinuteBoundary() {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let event = CalendarEvent(

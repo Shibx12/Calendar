@@ -129,6 +129,10 @@ extension String {
 }
 
 enum TimelineFormatter {
+    static func menuBarTitleLimit(eventCount: Int) -> Int {
+        eventCount > 1 ? 25 : 40
+    }
+
     static func minutes(from interval: TimeInterval) -> Int {
         max(0, Int(ceil(interval / 60)))
     }
@@ -169,8 +173,12 @@ enum TimelineFormatter {
         return L10n.format("duration.minutes", Int64(value))
     }
 
-    static func relativeLabel(for event: CalendarEvent, now: Date) -> String {
-        let title = event.title.menuBarTruncated(to: 18)
+    static func relativeLabel(
+        for event: CalendarEvent,
+        now: Date,
+        titleLimit: Int = 40
+    ) -> String {
+        let title = event.title.menuBarTruncated(to: titleLimit)
         if event.isAllDay { return title }
         if event.startDate <= now, event.endDate > now {
             return L10n.format(
