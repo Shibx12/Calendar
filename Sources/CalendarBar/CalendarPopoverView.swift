@@ -11,11 +11,12 @@ final class PopoverNavigationModel: ObservableObject {
 }
 
 struct CalendarPopoverView: View {
-    @ObservedObject var service: CalendarService
+    @ObservedObject var service: TimelineStore
     @ObservedObject var navigation: PopoverNavigationModel
     @ObservedObject private var preferences: Preferences
     let onPreferredHeightChange: (CGFloat) -> Void
     let onOpenEvent: (CalendarEvent) -> Void
+    let onJoinMeeting: (URL) -> Void
     @State private var scheduleContentHeight: CGFloat = 0
     @State private var settingsContentHeight: CGFloat = 0
 
@@ -24,16 +25,18 @@ struct CalendarPopoverView: View {
     private let popoverLookAhead: TimeInterval = 48 * 3_600
 
     init(
-        service: CalendarService,
+        service: TimelineStore,
         navigation: PopoverNavigationModel,
         onPreferredHeightChange: @escaping (CGFloat) -> Void,
-        onOpenEvent: @escaping (CalendarEvent) -> Void
+        onOpenEvent: @escaping (CalendarEvent) -> Void,
+        onJoinMeeting: @escaping (URL) -> Void
     ) {
         self.service = service
         self.navigation = navigation
         preferences = service.preferences
         self.onPreferredHeightChange = onPreferredHeightChange
         self.onOpenEvent = onOpenEvent
+        self.onJoinMeeting = onJoinMeeting
     }
 
     var body: some View {
@@ -125,13 +128,22 @@ struct CalendarPopoverView: View {
         ScrollView {
             VStack(spacing: 10) {
                 LazyVStack(spacing: 16) {
-                    ForEach(daysWithEvents, id: \.self) { day in
-                        DaySection(
-                            day: day,
-                            events: events(on: day),
-                            now: service.now,
-                            onOpenEvent: onOpenEvent
-                        )
+                    if daysWithEvents.isEmpty {
+                        Text(L10n.text("schedule.no_upcoming_events"))
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                    } else {
+                        ForEach(daysWithEvents, id: \.self) { day in
+                            DaySection(
+                                day: day,
+                                events: events(on: day),
+                                now: service.now,
+                                onOpenEvent: onOpenEvent,
+                                onJoinMeeting: onJoinMeeting
+                            )
+                        }
                     }
                 }
 
@@ -317,6 +329,7 @@ private struct DaySection: View {
     let events: [CalendarEvent]
     let now: Date
     let onOpenEvent: (CalendarEvent) -> Void
+    let onJoinMeeting: (URL) -> Void
 
     private let calendar = Calendar.autoupdatingCurrent
 
@@ -339,7 +352,12 @@ private struct DaySection: View {
 
             VStack(spacing: 5) {
                 ForEach(events) { event in
-                    EventRow(event: event, now: now, onOpen: { onOpenEvent(event) })
+                    EventRow(
+                        event: event,
+                        now: now,
+                        onOpen: { onOpenEvent(event) },
+                        onJoinMeeting: onJoinMeeting
+                    )
                 }
             }
         }
@@ -356,46 +374,66 @@ private struct EventRow: View {
     let event: CalendarEvent
     let now: Date
     let onOpen: () -> Void
+    let onJoinMeeting: (URL) -> Void
 
     var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 11) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(Color(nsColor: event.calendarColor))
-                    .frame(width: 3.5)
-                    .accessibilityHidden(true)
+        HStack(spacing: 0) {
+            Button(action: onOpen) {
+                HStack(spacing: 11) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color(nsColor: event.calendarColor.nsColor))
+                        .frame(width: 3.5)
+                        .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(event.title)
-                        .font(.body.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(event.title)
+                            .font(.body.weight(.medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
 
-                    HStack(spacing: 6) {
-                        Text(timeLabel)
-                        if let location = event.location {
-                            Text("•")
-                            Text(location).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(timeLabel)
+                            if let location = event.location {
+                                Text("•")
+                                Text(location).lineLimit(1)
+                            }
                         }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
 
-                Spacer(minLength: 6)
+                    Spacer(minLength: 6)
+                }
+                .padding(.vertical, 9)
+                .padding(.leading, 11)
+                .padding(.trailing, event.meetingURL == nil ? 11 : 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 9)
-            .padding(.horizontal, 11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isActive ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.035))
-            )
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityHint(L10n.text("action.open_in_calendar"))
+
+            if let meetingURL = event.meetingURL {
+                Button {
+                    onJoinMeeting(meetingURL)
+                } label: {
+                    Image(systemName: "video.fill")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+                .padding(.trailing, 7)
+                .help(L10n.text("action.join_meeting"))
+                .accessibilityLabel(L10n.text("action.join_meeting"))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityHint(L10n.text("action.open_in_calendar"))
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isActive ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.035))
+        )
     }
 
     private var isActive: Bool {

@@ -9,6 +9,8 @@
 "action.settings" = "设置";
 "action.quit" = "退出 CalendarBar";
 "action.open_in_calendar" = "在 Apple 日历中打开";
+"action.join_meeting" = "加入会议";
+"action.check_for_updates" = "检查更新…";
 
 "navigation.page_control" = "页面选择器";
 "navigation.calendar_page" = "日历页面";
@@ -17,6 +19,7 @@
 
 "day.today" = "今天";
 "day.tomorrow" = "明天";
+"schedule.no_upcoming_events" = "暂无即将开始的日程";
 "event.all_day" = "全天";
 "event.untitled" = "未命名日程";
 "event.active_suffix" = "，正在进行";

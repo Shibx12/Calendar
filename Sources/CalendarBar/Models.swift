@@ -1,13 +1,19 @@
-import AppKit
-import EventKit
 import Foundation
-import SwiftUI
 
 enum AppLayout {
     static let popoverWidth: CGFloat = 300
 }
 
-struct CalendarEvent: Identifiable, Equatable {
+struct EventColor: Equatable, Sendable {
+    let red: Double
+    let green: Double
+    let blue: Double
+    let alpha: Double
+
+    static let accent = EventColor(red: 0, green: 0.48, blue: 1, alpha: 1)
+}
+
+struct CalendarEvent: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let startDate: Date
@@ -16,29 +22,10 @@ struct CalendarEvent: Identifiable, Equatable {
     let calendarID: String
     let calendarItemIdentifier: String
     let calendarTitle: String
-    let calendarColor: NSColor
+    let calendarColor: EventColor
     let location: String?
+    let meetingURL: URL?
     let calendarAlarmDates: [Date]
-
-    init(event: EKEvent) {
-        id = event.eventIdentifier ?? "\(event.calendar.calendarIdentifier)-\(event.startDate.timeIntervalSince1970)-\(event.title ?? "")"
-        title = event.title?
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .nilIfEmpty ?? L10n.text("event.untitled")
-        startDate = event.startDate
-        endDate = event.endDate
-        isAllDay = event.isAllDay
-        calendarID = event.calendar.calendarIdentifier
-        calendarItemIdentifier = event.calendarItemIdentifier
-        calendarTitle = event.calendar.title
-        calendarColor = NSColor(cgColor: event.calendar.cgColor) ?? .controlAccentColor
-        location = event.location?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        calendarAlarmDates = (event.alarms ?? []).compactMap { alarm in
-            guard alarm.structuredLocation == nil else { return nil }
-            return alarm.absoluteDate ?? event.startDate.addingTimeInterval(alarm.relativeOffset)
-        }
-    }
 
     init(
         id: String,
@@ -49,8 +36,9 @@ struct CalendarEvent: Identifiable, Equatable {
         calendarID: String = "test-calendar",
         calendarItemIdentifier: String? = nil,
         calendarTitle: String = "Calendar",
-        calendarColor: NSColor = .controlAccentColor,
+        calendarColor: EventColor = .accent,
         location: String? = nil,
+        meetingURL: URL? = nil,
         calendarAlarmDates: [Date] = []
     ) {
         self.id = id
@@ -63,6 +51,7 @@ struct CalendarEvent: Identifiable, Equatable {
         self.calendarTitle = calendarTitle
         self.calendarColor = calendarColor
         self.location = location
+        self.meetingURL = meetingURL
         self.calendarAlarmDates = calendarAlarmDates
     }
 }
@@ -93,27 +82,25 @@ enum AppleCalendarLink {
     }
 }
 
-struct CalendarChoice: Identifiable, Equatable {
+struct CalendarChoice: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
-    let color: NSColor
+    let color: EventColor
     let source: String
-
-    init(calendar: EKCalendar) {
-        id = calendar.calendarIdentifier
-        title = calendar.title
-        color = NSColor(cgColor: calendar.cgColor) ?? .controlAccentColor
-        source = calendar.source.title
-    }
 }
 
-struct DayEvents: Identifiable {
+struct CalendarSnapshot: Equatable, Sendable {
+    let calendars: [CalendarChoice]
+    let events: [CalendarEvent]
+}
+
+struct DayEvents: Identifiable, Sendable {
     let day: Date
     let events: [CalendarEvent]
     var id: Date { day }
 }
 
-enum CalendarAccess: Equatable {
+enum CalendarAccess: Equatable, Sendable {
     case unknown
     case denied
     case granted

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SettingsView: View {
-    @ObservedObject var service: CalendarService
+    @ObservedObject var service: TimelineStore
     @ObservedObject private var preferences: Preferences
     @StateObject private var loginItemManager = LoginItemManager()
     let onSelectCalendar: () -> Void
@@ -11,7 +11,7 @@ struct SettingsView: View {
     @ScaledMetric(relativeTo: .body) private var numericFieldHeight: CGFloat = 28
 
     init(
-        service: CalendarService,
+        service: TimelineStore,
         onSelectCalendar: @escaping () -> Void,
         onContentHeightChange: @escaping (CGFloat) -> Void
     ) {
@@ -70,7 +70,7 @@ struct SettingsView: View {
                     } label: {
                         HStack(spacing: 10) {
                             Circle()
-                                .fill(Color(nsColor: calendar.color))
+                                .fill(Color(nsColor: calendar.color.nsColor))
                                 .frame(width: 8, height: 8)
                                 .accessibilityHidden(true)
 

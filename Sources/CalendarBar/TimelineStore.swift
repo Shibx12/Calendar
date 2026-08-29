@@ -1,54 +1,62 @@
 import AppKit
 import Combine
-@preconcurrency import EventKit
 import Foundation
+import OSLog
 
-private final class EventStoreBox: @unchecked Sendable {
-    let store = EKEventStore()
+protocol DateProvider: Sendable {
+    func now() -> Date
+}
+
+struct SystemDateProvider: DateProvider {
+    func now() -> Date { Date() }
 }
 
 @MainActor
-final class CalendarService: ObservableObject {
+final class TimelineStore: ObservableObject {
     @Published private(set) var access: CalendarAccess = .unknown
     @Published private(set) var calendars: [CalendarChoice] = []
     @Published private(set) var weekEvents: [CalendarEvent] = []
     @Published private(set) var menuEvents: [CalendarEvent] = []
     @Published private(set) var now = Date()
     @Published private(set) var isRefreshing = false
+    @Published private(set) var lastErrorMessage: String?
 
     let preferences: Preferences
 
-    private let eventStoreBox = EventStoreBox()
-    private var store: EKEventStore { eventStoreBox.store }
-    private let fetchQueue = DispatchQueue(label: "com.benjamin.CalendarBar.event-fetch", qos: .userInitiated)
+    private let repository: any CalendarRepository
+    private let dateProvider: any DateProvider
+    private let logger = Logger(subsystem: "com.benjamin.CalendarBar", category: "timeline")
     private var statusUpdateTimer: Timer?
     private var eventStoreRefreshTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
     private var isFetchInFlight = false
     private var needsRefreshAfterFetch = false
     private var lastSuccessfulRefresh: Date?
     private var cancellables = Set<AnyCancellable>()
-    private var eventStoreObserver: NSObjectProtocol?
-    private var clockObserver: NSObjectProtocol?
-    private var dayObserver: NSObjectProtocol?
-    private var wakeObserver: NSObjectProtocol?
-
     convenience init() {
-        self.init(preferences: Preferences())
+        self.init(
+            repository: EventKitCalendarRepository(),
+            preferences: Preferences(),
+            dateProvider: SystemDateProvider()
+        )
     }
 
-    init(preferences: Preferences) {
+    init(
+        repository: any CalendarRepository,
+        preferences: Preferences,
+        dateProvider: any DateProvider = SystemDateProvider()
+    ) {
+        self.repository = repository
         self.preferences = preferences
-        observeChanges()
-        updateAuthorizationState()
+        self.dateProvider = dateProvider
+        now = dateProvider.now()
+        observePreferences()
     }
 
-    deinit {
+    isolated deinit {
         statusUpdateTimer?.invalidate()
         eventStoreRefreshTask?.cancel()
-        if let eventStoreObserver { NotificationCenter.default.removeObserver(eventStoreObserver) }
-        if let clockObserver { NotificationCenter.default.removeObserver(clockObserver) }
-        if let dayObserver { NotificationCenter.default.removeObserver(dayObserver) }
-        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        refreshTask?.cancel()
     }
 
     var selectedCalendarIDs: Set<String> {
@@ -81,19 +89,14 @@ final class CalendarService: ObservableObject {
     }
 
     func requestAccess() {
-        if #available(macOS 14.0, *) {
-            store.requestFullAccessToEvents { [weak self] granted, _ in
-                DispatchQueue.main.async {
-                    self?.access = granted ? .granted : .denied
-                    self?.refresh()
-                }
-            }
-        } else {
-            store.requestAccess(to: .event) { [weak self] granted, _ in
-                DispatchQueue.main.async {
-                    self?.access = granted ? .granted : .denied
-                    self?.refresh()
-                }
+        let repository = self.repository
+        Task { [weak self] in
+            let access = await repository.requestAccess()
+            guard let self else { return }
+            self.access = access
+            self.logger.info("Calendar authorization changed to \(String(describing: access), privacy: .public)")
+            if access == .granted {
+                self.refresh()
             }
         }
     }
@@ -104,19 +107,7 @@ final class CalendarService: ObservableObject {
     }
 
     func refresh() {
-        now = Date()
-        updateAuthorizationState()
-        guard access == .granted else {
-            calendars = []
-            weekEvents = []
-            menuEvents = []
-            isRefreshing = false
-            isFetchInFlight = false
-            needsRefreshAfterFetch = false
-            scheduleNextStatusUpdate()
-            return
-        }
-
+        now = dateProvider.now()
         if isFetchInFlight {
             needsRefreshAfterFetch = true
             rebuildMenuEvents()
@@ -125,64 +116,39 @@ final class CalendarService: ObservableObject {
 
         isFetchInFlight = true
         isRefreshing = true
-        let eventStoreBox = self.eventStoreBox
         let fetchDate = now
         let storedSelection = preferences.selectedCalendarIDs
-
-        fetchQueue.async { [weak self] in
-            let store = eventStoreBox.store
-            let allEventCalendars = store.calendars(for: .event)
-            let unsortedChoices: [CalendarChoice] = allEventCalendars.map {
-                CalendarChoice(calendar: $0)
-            }
-            let choices: [CalendarChoice] = unsortedChoices.sorted { lhs, rhs in
-                if lhs.source == rhs.source {
-                    return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
-                }
-                return lhs.source < rhs.source
+        let repository = self.repository
+        let started = ContinuousClock.now
+        refreshTask = Task { [weak self] in
+            let authorization = await repository.authorizationStatus()
+            guard let self, !Task.isCancelled else { return }
+            self.access = authorization
+            guard authorization == .granted else {
+                self.finishUnavailableRefresh()
+                return
             }
 
-            let availableIDs = Set(allEventCalendars.map(\.calendarIdentifier))
-            let storedAvailable = storedSelection.intersection(availableIDs)
-            let selectedIDs = storedAvailable.isEmpty ? availableIDs : storedAvailable
-            let selectedCalendars = allEventCalendars.filter {
-                selectedIDs.contains($0.calendarIdentifier)
-            }
-
-            let calendar = Calendar.autoupdatingCurrent
-            let today = calendar.startOfDay(for: fetchDate)
-            let weekEnd = calendar.date(byAdding: .day, value: 7, to: today)
-                ?? fetchDate.addingTimeInterval(7 * 86_400)
-            let predicate = store.predicateForEvents(
-                withStart: today,
-                end: weekEnd,
-                calendars: selectedCalendars
-            )
-            let events = store.events(matching: predicate)
-                .map(CalendarEvent.init)
-                .sorted { lhs, rhs in
-                    if lhs.startDate == rhs.startDate { return lhs.endDate < rhs.endDate }
-                    return lhs.startDate < rhs.startDate
-                }
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.isFetchInFlight = false
-                guard self.access == .granted else {
-                    self.isRefreshing = false
-                    return
-                }
-                self.now = Date()
-                self.calendars = choices
-                self.weekEvents = events
+            do {
+                let snapshot = try await repository.fetchTimeline(
+                    now: fetchDate,
+                    selectedCalendarIDs: storedSelection,
+                    dayCount: 7
+                )
+                guard !Task.isCancelled else { return }
+                self.now = self.dateProvider.now()
+                self.calendars = snapshot.calendars
+                self.weekEvents = snapshot.events
                 self.lastSuccessfulRefresh = self.now
-                self.rebuildMenuEvents()
-                self.isRefreshing = false
-
-                if self.needsRefreshAfterFetch {
-                    self.needsRefreshAfterFetch = false
-                    self.refresh()
-                }
+                self.lastErrorMessage = nil
+                self.logger.info(
+                    "Timeline refreshed with \(snapshot.events.count, privacy: .public) events in \(started.duration(to: .now).description, privacy: .public)"
+                )
+                self.finishRefresh()
+            } catch {
+                self.lastErrorMessage = error.localizedDescription
+                self.logger.error("Timeline refresh failed: \(error.localizedDescription, privacy: .public)")
+                self.finishRefresh()
             }
         }
     }
@@ -191,13 +157,45 @@ final class CalendarService: ObservableObject {
     /// only falls back to a fetch when the cache is genuinely old.
     func refreshIfStale(maxAge: TimeInterval = 30 * 60) {
         guard let lastSuccessfulRefresh,
-              Date().timeIntervalSince(lastSuccessfulRefresh) < maxAge else {
+              dateProvider.now().timeIntervalSince(lastSuccessfulRefresh) < maxAge else {
             refresh()
             return
         }
 
-        now = Date()
+        now = dateProvider.now()
         rebuildMenuEvents()
+    }
+
+    func scheduleRepositoryRefresh() {
+        eventStoreRefreshTask?.cancel()
+        eventStoreRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(750))
+            guard !Task.isCancelled else { return }
+            self?.refresh()
+        }
+    }
+
+    private func finishUnavailableRefresh() {
+        calendars = []
+        weekEvents = []
+        menuEvents = []
+        lastErrorMessage = nil
+        needsRefreshAfterFetch = false
+        isFetchInFlight = false
+        isRefreshing = false
+        refreshTask = nil
+        scheduleNextStatusUpdate()
+    }
+
+    private func finishRefresh() {
+        isFetchInFlight = false
+        isRefreshing = false
+        refreshTask = nil
+        rebuildMenuEvents()
+        if needsRefreshAfterFetch {
+            needsRefreshAfterFetch = false
+            refresh()
+        }
     }
 
     private func rebuildMenuEvents() {
@@ -214,38 +212,11 @@ final class CalendarService: ObservableObject {
         scheduleNextStatusUpdate()
     }
 
-    private func updateAuthorizationState() {
-        let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(macOS 14.0, *) {
-            switch status {
-            case .fullAccess, .authorized:
-                access = .granted
-            case .denied, .restricted, .writeOnly:
-                access = .denied
-            case .notDetermined:
-                access = .unknown
-            @unknown default:
-                access = .denied
-            }
-        } else {
-            switch status {
-            case .authorized, .fullAccess:
-                access = .granted
-            case .denied, .restricted, .writeOnly:
-                access = .denied
-            case .notDetermined:
-                access = .unknown
-            @unknown default:
-                access = .denied
-            }
-        }
-    }
-
     private func scheduleNextStatusUpdate() {
         statusUpdateTimer?.invalidate()
         statusUpdateTimer = nil
 
-        let currentDate = Date()
+        let currentDate = dateProvider.now()
         guard access == .granted,
               let nextDate = StatusUpdatePlanner.nextUpdateDate(
                 events: weekEvents,
@@ -259,7 +230,7 @@ final class CalendarService: ObservableObject {
         let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.now = Date()
+                self.now = self.dateProvider.now()
                 self.rebuildMenuEvents()
             }
         }
@@ -268,16 +239,7 @@ final class CalendarService: ObservableObject {
         statusUpdateTimer = timer
     }
 
-    private func scheduleEventStoreRefresh() {
-        eventStoreRefreshTask?.cancel()
-        eventStoreRefreshTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(750))
-            guard !Task.isCancelled else { return }
-            self?.refresh()
-        }
-    }
-
-    private func observeChanges() {
+    private func observePreferences() {
         preferences.$selectedCalendarIDs
             .dropFirst()
             .debounce(for: .milliseconds(100), scheduler: RunLoop.main)
@@ -299,37 +261,6 @@ final class CalendarService: ObservableObject {
             .sink { [weak self] _ in self?.rebuildMenuEvents() }
             .store(in: &cancellables)
 
-        eventStoreObserver = NotificationCenter.default.addObserver(
-            forName: .EKEventStoreChanged,
-            object: store,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.scheduleEventStoreRefresh() }
-        }
-
-        clockObserver = NotificationCenter.default.addObserver(
-            forName: NSNotification.Name.NSSystemClockDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
-        }
-
-        dayObserver = NotificationCenter.default.addObserver(
-            forName: .NSCalendarDayChanged,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
-        }
-
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
-        }
     }
 }
 

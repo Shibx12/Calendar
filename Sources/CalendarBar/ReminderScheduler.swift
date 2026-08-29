@@ -1,7 +1,7 @@
-import AppKit
 import Foundation
+import OSLog
 
-struct ScheduledReminder: Identifiable, Equatable {
+struct ScheduledReminder: Identifiable, Equatable, Sendable {
     let event: CalendarEvent
     let fireDate: Date
 
@@ -14,50 +14,12 @@ struct ScheduledReminder: Identifiable, Equatable {
     }
 }
 
-@MainActor
-final class ReminderScheduler {
-    var onReminder: ((ScheduledReminder) -> Void)?
+protocol ReminderPolicy: Sendable {
+    func moments(events: [CalendarEvent], calendar: Calendar) -> [ScheduledReminder]
+}
 
-    private enum Key {
-        static let firedReminders = "firedReminderDates.v1"
-    }
-
-    private let defaults: UserDefaults
-    private var moments: [ScheduledReminder] = []
-    private var firedReminderDates: [String: TimeInterval]
-    private var timer: Timer?
-    private var wakeObserver: NSObjectProtocol?
-    private var clockObserver: NSObjectProtocol?
-
-    convenience init() {
-        self.init(defaults: .standard)
-    }
-
-    init(defaults: UserDefaults) {
-        self.defaults = defaults
-        firedReminderDates = defaults.dictionary(forKey: Key.firedReminders)?
-            .compactMapValues { $0 as? TimeInterval } ?? [:]
-        observeSystemTime()
-    }
-
-    deinit {
-        timer?.invalidate()
-        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
-        if let clockObserver { NotificationCenter.default.removeObserver(clockObserver) }
-    }
-
-    func update(events: [CalendarEvent]) {
-        moments = Self.makeMoments(events: events)
-        pruneHistory(now: Date())
-        checkDueReminders()
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    static func makeMoments(
+struct DefaultReminderPolicy: ReminderPolicy {
+    func moments(
         events: [CalendarEvent],
         calendar: Calendar = .autoupdatingCurrent
     ) -> [ScheduledReminder] {
@@ -83,7 +45,6 @@ final class ReminderScheduler {
             }
             let allDates = event.calendarAlarmDates + automaticDates
             var seenSeconds = Set<Int64>()
-
             return allDates.compactMap { date in
                 let second = Int64(date.timeIntervalSince1970.rounded())
                 guard seenSeconds.insert(second).inserted else { return nil }
@@ -96,8 +57,131 @@ final class ReminderScheduler {
                 : lhs.fireDate < rhs.fireDate
         }
     }
+}
 
-    private func checkDueReminders(now: Date = Date()) {
+@MainActor
+protocol ReminderHistoryStore: AnyObject {
+    func load() -> [String: TimeInterval]
+    func save(_ history: [String: TimeInterval])
+}
+
+@MainActor
+final class UserDefaultsReminderHistoryStore: ReminderHistoryStore {
+    private let defaults: UserDefaults
+    private let key = "firedReminderDates.v1"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func load() -> [String: TimeInterval] {
+        defaults.dictionary(forKey: key)?.compactMapValues { $0 as? TimeInterval } ?? [:]
+    }
+
+    func save(_ history: [String: TimeInterval]) {
+        defaults.set(history, forKey: key)
+    }
+}
+
+@MainActor
+protocol ReminderTimer: AnyObject {
+    func schedule(
+        after interval: TimeInterval,
+        action: @escaping @MainActor @Sendable () -> Void
+    )
+    func cancel()
+}
+
+@MainActor
+final class RunLoopReminderTimer: ReminderTimer {
+    private var timer: Timer?
+
+    func schedule(
+        after interval: TimeInterval,
+        action: @escaping @MainActor @Sendable () -> Void
+    ) {
+        cancel()
+        let timer = Timer(timeInterval: interval, repeats: false) { _ in
+            Task { @MainActor in action() }
+        }
+        timer.tolerance = min(5, max(0.25, interval * 0.01))
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func cancel() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+@MainActor
+protocol ReminderDelivery: AnyObject {
+    func deliver(_ reminder: ScheduledReminder)
+}
+
+@MainActor
+final class ClosureReminderDelivery: ReminderDelivery {
+    var handler: ((ScheduledReminder) -> Void)?
+
+    func deliver(_ reminder: ScheduledReminder) {
+        handler?(reminder)
+    }
+}
+
+@MainActor
+final class ReminderScheduler {
+    private let policy: any ReminderPolicy
+    private let historyStore: any ReminderHistoryStore
+    private let reminderTimer: any ReminderTimer
+    private let delivery: any ReminderDelivery
+    private let dateProvider: any DateProvider
+    private let logger = Logger(subsystem: "com.benjamin.CalendarBar", category: "reminders")
+    private var moments: [ScheduledReminder] = []
+    private var firedReminderDates: [String: TimeInterval]
+
+    init(
+        policy: any ReminderPolicy,
+        historyStore: any ReminderHistoryStore,
+        reminderTimer: any ReminderTimer,
+        delivery: any ReminderDelivery,
+        dateProvider: any DateProvider
+    ) {
+        self.policy = policy
+        self.historyStore = historyStore
+        self.reminderTimer = reminderTimer
+        self.delivery = delivery
+        self.dateProvider = dateProvider
+        firedReminderDates = historyStore.load()
+    }
+
+    func update(events: [CalendarEvent]) {
+        moments = policy.moments(events: events, calendar: .autoupdatingCurrent)
+        let now = dateProvider.now()
+        pruneHistory(now: now)
+        checkDueReminders(now: now)
+    }
+
+    func handleSystemTimeChange() {
+        checkDueReminders(now: dateProvider.now())
+    }
+
+    func stop() {
+        reminderTimer.cancel()
+    }
+
+    static func makeMoments(
+        events: [CalendarEvent],
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> [ScheduledReminder] {
+        DefaultReminderPolicy().moments(events: events, calendar: calendar)
+    }
+
+    static func nextCheckInterval(nextDate: Date, now: Date) -> TimeInterval {
+        max(1, nextDate.timeIntervalSince(now))
+    }
+
+    private func checkDueReminders(now: Date) {
         let due = moments.filter {
             $0.fireDate <= now && firedReminderDates[$0.id] == nil
         }
@@ -107,7 +191,6 @@ final class ReminderScheduler {
         for group in grouped.values {
             let sorted = group.sorted { $0.fireDate < $1.fireDate }
             sorted.forEach { firedReminderDates[$0.id] = $0.fireDate.timeIntervalSince1970 }
-
             guard let latest = sorted.last else { continue }
             let lateness = now.timeIntervalSince(latest.fireDate)
             if lateness <= 5 * 60, latest.event.endDate > now {
@@ -116,64 +199,33 @@ final class ReminderScheduler {
         }
 
         if !due.isEmpty {
-            persistHistory()
+            historyStore.save(firedReminderDates)
+            logger.info("Handled \(due.count, privacy: .public) due reminder moments")
         }
-
         remindersToShow
             .sorted { $0.fireDate < $1.fireDate }
-            .forEach { onReminder?($0) }
-
+            .forEach(delivery.deliver)
         scheduleNextCheck(now: now)
     }
 
     private func scheduleNextCheck(now: Date) {
-        timer?.invalidate()
+        reminderTimer.cancel()
         let nextDate = moments
             .filter { $0.fireDate > now && firedReminderDates[$0.id] == nil }
             .map(\.fireDate)
             .min()
         guard let nextDate else { return }
-
-        // Sleep directly until the next reminder. Waking once a minute for an
-        // event that is hours away wastes energy and does not improve accuracy.
         let interval = Self.nextCheckInterval(nextDate: nextDate, now: now)
-        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.checkDueReminders() }
+        logger.debug("Next reminder check in \(interval, privacy: .public) seconds")
+        reminderTimer.schedule(after: interval) { [weak self] in
+            guard let self else { return }
+            self.checkDueReminders(now: self.dateProvider.now())
         }
-        timer.tolerance = min(5, max(0.25, interval * 0.01))
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    static func nextCheckInterval(nextDate: Date, now: Date) -> TimeInterval {
-        max(1, nextDate.timeIntervalSince(now))
     }
 
     private func pruneHistory(now: Date) {
         let cutoff = now.addingTimeInterval(-2 * 86_400).timeIntervalSince1970
         firedReminderDates = firedReminderDates.filter { $0.value >= cutoff }
-        persistHistory()
-    }
-
-    private func persistHistory() {
-        defaults.set(firedReminderDates, forKey: Key.firedReminders)
-    }
-
-    private func observeSystemTime() {
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.checkDueReminders() }
-        }
-
-        clockObserver = NotificationCenter.default.addObserver(
-            forName: NSNotification.Name.NSSystemClockDidChange,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.checkDueReminders() }
-        }
+        historyStore.save(firedReminderDates)
     }
 }

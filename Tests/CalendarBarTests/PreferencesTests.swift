@@ -64,4 +64,20 @@ final class PreferencesTests: XCTestCase {
             .simplifiedChinese
         )
     }
+
+    func testLegacyKeysMigrateIntoVersionedSettings() {
+        let suiteName = "CalendarBarTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(["work"], forKey: "selectedCalendarIDs")
+        defaults.set(48, forKey: "lookAheadHours")
+        defaults.set(false, forKey: "showsCurrentEvent")
+
+        let preferences = Preferences(defaults: defaults)
+
+        XCTAssertEqual(preferences.selectedCalendarIDs, ["work"])
+        XCTAssertEqual(preferences.lookAheadHours, 48)
+        XCTAssertFalse(preferences.showsCurrentEvent)
+        XCTAssertNotNil(defaults.data(forKey: "appSettings.v1"))
+    }
 }

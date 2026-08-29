@@ -5,9 +5,9 @@
 [![CI](https://github.com/Shibx12/Calendar/actions/workflows/ci.yml/badge.svg)](https://github.com/Shibx12/Calendar/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-111111?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-5.9-F05138?logo=swift&logoColor=white)
-![Dependencies](https://img.shields.io/badge/runtime%20dependencies-0-2ea44f)
+![Updates](https://img.shields.io/badge/updates-Sparkle%202-2ea44f)
 
-CalendarBar keeps the most relevant part of a calendar—the event that needs attention now—visible in the macOS menu bar. It reads Apple Calendar data through EventKit, computes a live timeline locally, and presents upcoming events in a compact native interface without an account, server, analytics SDK, or third-party runtime dependency.
+CalendarBar keeps the most relevant part of a calendar—the event that needs attention now—visible in the macOS menu bar. It reads Apple Calendar data through EventKit, computes a live timeline locally, and presents upcoming events in a compact native interface without an account, server, or analytics SDK. Sparkle is used only for signed application updates.
 
 The project explores a deceptively rich systems problem: keeping time-sensitive UI correct while events change, the Mac sleeps and wakes, the system clock moves, permissions change, multiple events overlap, and SwiftUI content is hosted inside AppKit-managed windows.
 
@@ -19,6 +19,7 @@ The project explores a deceptively rich systems problem: keeping time-sensitive 
 - Color-coded 48-hour schedule sourced from Apple Calendar
 - Configurable calendar selection and menu bar look-ahead window
 - Direct deep links to an event in Apple Calendar
+- One-click meeting links for Zoom, Teams, Meet, Webex, and other supported providers
 - Automatic reminders 10 and 5 minutes before timed events
 - Previous-day 9:00 PM reminders for all-day events
 - Support for alarm times already attached to calendar events
@@ -28,7 +29,7 @@ The project explores a deceptively rich systems problem: keeping time-sensitive 
 - English and Simplified Chinese localization
 - System, light, and dark appearance modes
 - Launch-at-login support through `SMAppService`
-- Fully local processing with no network layer
+- Developer ID signing, notarization, and signed automatic updates
 
 ## Product experience
 
@@ -44,10 +45,11 @@ CalendarBar uses AppKit for system-level window and menu bar behavior, SwiftUI f
 
 ```mermaid
 flowchart LR
-    EK[EventKit / EKEventStore] -->|background fetch| CS[CalendarService]
-    SYS[Wake, clock, day, and store notifications] --> CS
-    PREFS[Preferences / UserDefaults] --> CS
-    CS --> CACHE[In-memory event cache]
+    EK[EventKit / EKEventStore] --> REPO[EventKitCalendarRepository actor]
+    REPO -->|Event snapshots| CS[TimelineStore / MainActor]
+    SYS[SystemEventMonitor] --> CS
+    PREFS[Versioned settings] --> CS
+    CS --> CACHE[In-memory timeline]
     CACHE --> MES[MenuEventSelector]
     MES --> STATUS[NSStatusItem]
     CACHE --> POPOVER[SwiftUI schedule in NSPanel]
@@ -62,20 +64,22 @@ flowchart LR
 
 | Component | Responsibility |
 | --- | --- |
-| `CalendarService` | Owns EventKit authorization, background fetches, cache refreshes, lifecycle observation, and published application state. |
+| `EventKitCalendarRepository` | Actor-isolated ownership of EventKit authorization, queries, and conversion into Foundation-only snapshots. |
+| `TimelineStore` | Publishes application state, coalesces refreshes, and applies deterministic timeline policies on the main actor. |
 | `MenuEventSelector` | Pure selection logic for all-day, current, overlapping, and nearest upcoming events. |
 | `StatusUpdatePlanner` | Computes the next semantic time boundary so the status item stays correct without minute-by-minute polling. |
-| `ReminderScheduler` | Merges EventKit alarms with automatic reminders, deduplicates them, persists fired identities, and schedules the next one-shot timer. |
+| `ReminderScheduler` | Coordinates separate reminder policy, history, timer, and delivery interfaces. |
 | `ReminderIslandController` | Queues reminders and coordinates geometry, animations, Spaces, timeout behavior, and gesture dismissal. |
-| `AppDelegate` | Bridges application lifecycle, `NSStatusItem`, `NSPanel`, SwiftUI hosting, event monitors, appearance, and deep links. |
-| `Preferences` | Persists user-selected calendars, display rules, language, and appearance through `UserDefaults`. |
+| `AppCoordinator` | Composes dedicated status-item, popover, reminder, lifecycle, event-action, and update coordinators. |
+| `Preferences` | Persists versioned settings and migrates legacy `UserDefaults` keys. |
+| `UpdateController` | Starts Sparkle only in production builds containing the release EdDSA public key. |
 | `FocusModeMonitor` | Uses `INFocusStatusCenter` to prevent reminders from interrupting an active Focus when access is available. |
 
 ## Technical highlights
 
 ### 1. Event-driven synchronization with bounded work
 
-EventKit queries are executed on a dedicated user-initiated dispatch queue, while observable UI state remains isolated to `@MainActor`. This keeps calendar I/O away from the UI thread without allowing view state to be mutated concurrently.
+`EKEventStore` is owned exclusively by an actor conforming to `CalendarRepository`. Observable UI state remains isolated to `@MainActor`, and the repository returns immutable, `Sendable`, Foundation-only snapshots. Tests inject a repository without requiring EventKit access.
 
 Refreshes are triggered by:
 
@@ -151,7 +155,8 @@ CalendarBar is intentionally local-first:
 - Events are cached only in memory; there is no separate persistent calendar database.
 - Only preferences, selected calendar identifiers, and fired reminder timestamps are stored in `UserDefaults`.
 - The app does not modify calendar events.
-- The app contains no network client, account system, analytics SDK, advertising SDK, or third-party package dependency.
+- The app contains no account system, analytics SDK, or advertising SDK.
+- Calendar event data is never sent over the network. Sparkle contacts the project's GitHub Releases feed only to check for signed application updates.
 - Focus status is used only to decide whether a reminder should be shown.
 - Calendar and Focus access can be revoked at any time in System Settings.
 
@@ -159,18 +164,20 @@ Repository hygiene is enforced with ignore rules for build output, local IDE sta
 
 ## Test strategy
 
-The test target currently contains **33 deterministic tests** across eight suites:
+The test target currently contains **41 deterministic tests** across ten suites:
 
 | Suite | Coverage |
 | --- | --- |
 | `AppleCalendarLinkTests` | Event occurrence links and Calendar deep-link construction |
 | `LocalizationTests` | English resources and runtime Simplified Chinese overrides |
+| `MeetingLinkParserTests` | Supported meeting providers, native schemes, and deceptive-host rejection |
 | `MenuEventSelectorTests` | All-day events, hidden current events, overlap ordering, and concurrent look-ahead behavior |
 | `PopoverEventSelectorTests` | Ended events, day boundaries, current all-day events, and the 48-hour limit |
 | `PreferencesTests` | Defaults and persistence for display, language, and appearance settings |
 | `ReminderIslandLayoutTests` | Notch minimums, fixed margins, and screen-width clamping |
 | `ReminderSchedulerTests` | Automatic alarms, all-day policy, recurring-event identities, and direct timer intervals |
 | `TimelineFormatterTests` | Rounding, duration wording, negative intervals, and update-boundary planning |
+| `TimelineStoreTests` | Repository injection and actor-to-main-actor snapshot publication |
 
 Run the same validation locally with:
 
@@ -188,11 +195,18 @@ Calendar/
 ├── Makefile
 ├── Resources/                  # App icon and bundle metadata
 ├── Sources/CalendarBar/
-│   ├── AppDelegate.swift       # AppKit lifecycle and window orchestration
-│   ├── CalendarService.swift   # EventKit ingestion and timeline updates
+│   ├── AppDelegate.swift       # Minimal application lifecycle entry point
+│   ├── AppCoordinator.swift    # Composition root for application subsystems
+│   ├── CalendarRepository.swift # Actor-isolated EventKit adapter
+│   ├── TimelineStore.swift     # Main-actor timeline state and selection logic
 │   ├── CalendarPopoverView.swift
+│   ├── PopoverCoordinator.swift
 │   ├── ReminderScheduler.swift
+│   ├── ReminderCoordinator.swift
 │   ├── ReminderIsland.swift
+│   ├── StatusItemController.swift
+│   ├── SystemEventMonitor.swift
+│   ├── UpdateController.swift
 │   ├── Preferences.swift
 │   ├── FocusModeMonitor.swift
 │   └── Resources/              # English and Simplified Chinese strings
@@ -207,8 +221,8 @@ Calendar/
 
 - macOS 13 Ventura or later
 - Apple Silicon or Intel Mac
-- Xcode 15 or later with the macOS SDK
-- Swift 5.9 or later
+- Xcode 26 or later with the macOS SDK
+- Swift 6.2 or later (the package remains in Swift 5 language mode)
 
 ### Build and run
 
@@ -222,7 +236,7 @@ open dist/CalendarBar.app
 
 The packaging script performs a release build, assembles `dist/CalendarBar.app`, copies localized resources and the application icon, strips local symbols, and applies an ad hoc signature for local execution. The first launch asks for Calendar access; Focus access is optional and is used only for reminder suppression.
 
-> The repository does not currently ship a Developer ID–notarized binary. Building from source produces an app signed for local use on the current Mac.
+Local source builds are ad-hoc signed and intentionally disable automatic updates. Tagged releases use the signing, notarization, stapling, and Sparkle appcast workflow documented in [`docs/RELEASING.md`](docs/RELEASING.md); the workflow requires the repository owner's Apple and Sparkle signing secrets.
 
 ## Configuration
 

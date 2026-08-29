@@ -77,6 +77,7 @@ private struct IslandSurfaceShape: Shape {
 
 private struct ReminderIslandView: View {
     @ObservedObject var model: ReminderIslandModel
+    let onJoinMeeting: (URL) -> Void
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -90,7 +91,7 @@ private struct ReminderIslandView: View {
             if let reminder = model.reminder {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(Color(nsColor: reminder.event.calendarColor))
+                        .fill(Color(nsColor: reminder.event.calendarColor.nsColor))
                         .frame(width: 8, height: 8)
 
                     Text(reminder.event.title)
@@ -100,6 +101,20 @@ private struct ReminderIslandView: View {
 
                     Text(reminderRelativeText(reminder))
                         .lineLimit(1)
+
+                    if let meetingURL = reminder.event.meetingURL {
+                        Button {
+                            onJoinMeeting(meetingURL)
+                        } label: {
+                            Image(systemName: "video.fill")
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .help(L10n.text("action.join_meeting"))
+                        .accessibilityLabel(L10n.text("action.join_meeting"))
+                    }
                 }
                 .font(.body)
                 .foregroundStyle(.white.opacity(0.68))
@@ -150,8 +165,10 @@ final class ReminderIslandController {
     private var swipeMonitor: Any?
     private var swipeDistance: CGFloat = 0
     private var isDismissing = false
+    private let onJoinMeeting: (URL) -> Void
 
-    init() {
+    init(onJoinMeeting: @escaping (URL) -> Void = { _ in }) {
+        self.onJoinMeeting = onJoinMeeting
         configurePanel()
     }
 
@@ -191,7 +208,15 @@ final class ReminderIslandController {
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
         panel.becomesKeyOnlyIfNeeded = true
-        panel.contentViewController = NSHostingController(rootView: ReminderIslandView(model: model))
+        panel.contentViewController = NSHostingController(
+            rootView: ReminderIslandView(
+                model: model,
+                onJoinMeeting: { [weak self] url in
+                    self?.onJoinMeeting(url)
+                    self?.dismiss()
+                }
+            )
+        )
         panel.contentView?.wantsLayer = true
         panel.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView?.layer?.borderWidth = 0
@@ -325,7 +350,8 @@ final class ReminderIslandController {
             + textWidth("•", font: font)
             + textWidth(reminderRelativeText(reminder), font: font)
         // Dot + the three 8pt gaps between the four visible elements.
-        return 8 + textWidths + 3 * 8
+        let meetingControlWidth: CGFloat = reminder.event.meetingURL == nil ? 0 : 24 + 8
+        return 8 + textWidths + 3 * 8 + meetingControlWidth
     }
 
     private func textWidth(_ text: String, font: NSFont) -> CGFloat {

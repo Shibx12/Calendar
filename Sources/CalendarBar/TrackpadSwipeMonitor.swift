@@ -36,6 +36,7 @@ struct TrackpadSwipeMonitor: NSViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject {
         var onSwipeLeft: () -> Void
         var onSwipeRight: () -> Void

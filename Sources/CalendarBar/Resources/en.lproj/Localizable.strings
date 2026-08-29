@@ -9,6 +9,8 @@
 "action.settings" = "Settings";
 "action.quit" = "Quit CalendarBar";
 "action.open_in_calendar" = "Open in Apple Calendar";
+"action.join_meeting" = "Join Meeting";
+"action.check_for_updates" = "Check for Updates…";
 
 "navigation.page_control" = "Page selector";
 "navigation.calendar_page" = "Calendar page";
@@ -17,6 +19,7 @@
 
 "day.today" = "Today";
 "day.tomorrow" = "Tomorrow";
+"schedule.no_upcoming_events" = "No upcoming events";
 "event.all_day" = "All day";
 "event.untitled" = "Untitled Event";
 "event.active_suffix" = ", in progress";

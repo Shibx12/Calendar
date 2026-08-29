@@ -3,6 +3,43 @@ import XCTest
 @testable import CalendarBar
 
 @MainActor
+private final class InMemoryReminderHistory: ReminderHistoryStore {
+    var values: [String: TimeInterval] = [:]
+    func load() -> [String: TimeInterval] { values }
+    func save(_ history: [String: TimeInterval]) { values = history }
+}
+
+@MainActor
+private final class CapturingReminderTimer: ReminderTimer {
+    var interval: TimeInterval?
+    var action: (@MainActor @Sendable () -> Void)?
+
+    func schedule(
+        after interval: TimeInterval,
+        action: @escaping @MainActor @Sendable () -> Void
+    ) {
+        self.interval = interval
+        self.action = action
+    }
+
+    func cancel() {
+        interval = nil
+        action = nil
+    }
+}
+
+@MainActor
+private final class CapturingReminderDelivery: ReminderDelivery {
+    var reminders: [ScheduledReminder] = []
+    func deliver(_ reminder: ScheduledReminder) { reminders.append(reminder) }
+}
+
+private struct ReminderTestDateProvider: DateProvider {
+    let value: Date
+    func now() -> Date { value }
+}
+
+@MainActor
 final class ReminderSchedulerTests: XCTestCase {
     func testCalendarAlarmsCombineWithAutomaticTenAndFiveMinuteReminders() {
         let start = Date(timeIntervalSince1970: 2_000_000_000)
@@ -74,5 +111,32 @@ final class ReminderSchedulerTests: XCTestCase {
             ReminderScheduler.nextCheckInterval(nextDate: nextDate, now: now),
             8 * 3_600
         )
+    }
+
+    func testSchedulerUsesInjectedHistoryTimerAndDelivery() {
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        let now = start.addingTimeInterval(-4 * 60)
+        let event = CalendarEvent(
+            id: "meeting",
+            title: "Meeting",
+            startDate: start,
+            endDate: start.addingTimeInterval(1_800)
+        )
+        let history = InMemoryReminderHistory()
+        let timer = CapturingReminderTimer()
+        let delivery = CapturingReminderDelivery()
+        let scheduler = ReminderScheduler(
+            policy: DefaultReminderPolicy(),
+            historyStore: history,
+            reminderTimer: timer,
+            delivery: delivery,
+            dateProvider: ReminderTestDateProvider(value: now)
+        )
+
+        scheduler.update(events: [event])
+
+        XCTAssertEqual(delivery.reminders.map(\.fireDate), [start.addingTimeInterval(-5 * 60)])
+        XCTAssertEqual(history.values.count, 2)
+        XCTAssertNil(timer.interval)
     }
 }
