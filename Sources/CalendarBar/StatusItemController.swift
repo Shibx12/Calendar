@@ -43,9 +43,14 @@ final class StatusItemController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.update() }
             .store(in: &cancellables)
-        store.preferences.$appLanguage
+        store.preferences.$lookAheadHours
             .removeDuplicates()
             .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.update() }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.update() }
             .store(in: &cancellables)
     }
@@ -53,11 +58,23 @@ final class StatusItemController {
     private func update() {
         guard let button else { return }
         let text = store.statusText
-        button.title = text
-        button.toolTip = store.menuEvents.isEmpty && store.access == .granted
-            ? L10n.format("status.free_tooltip", Int64(store.preferences.lookAheadHours))
-            : text
-        statusItem.length = NSStatusItem.variableLength
+        let toolTip: String
+        if store.menuEvents.isEmpty && store.access == .granted {
+            let days = store.preferences.displayRangeDays
+            let key = days == 1 ? "status.free_tooltip_one_day" : "status.free_tooltip"
+            toolTip = L10n.format(key, Int64(days))
+        } else {
+            toolTip = text
+        }
+        // Several publishers fire for one change. Touching the button only
+        // when its text differs avoids repeated menu bar layout passes.
+        if button.toolTip != toolTip {
+            button.toolTip = toolTip
+        }
+        if button.title != text {
+            button.title = text
+            statusItem.length = NSStatusItem.variableLength
+        }
     }
 
     @objc private func handleClick(_ sender: NSStatusBarButton) {

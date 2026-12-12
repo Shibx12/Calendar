@@ -16,7 +16,7 @@ The project explores a deceptively rich systems problem: keeping time-sensitive 
 ## At a glance
 
 - Live menu bar summaries for all-day, ongoing, and upcoming events
-- Color-coded 48-hour schedule sourced from Apple Calendar
+- Color-coded schedule sourced from Apple Calendar with a configurable display range
 - Configurable calendar selection and menu bar look-ahead window
 - Direct deep links to an event in Apple Calendar
 - One-click meeting links for Zoom, Teams, Meet, Webex, and other supported providers
@@ -172,7 +172,7 @@ The test target currently contains **41 deterministic tests** across ten suites:
 | `LocalizationTests` | English resources and runtime Simplified Chinese overrides |
 | `MeetingLinkParserTests` | Supported meeting providers, native schemes, and deceptive-host rejection |
 | `MenuEventSelectorTests` | All-day events, hidden current events, overlap ordering, and concurrent look-ahead behavior |
-| `PopoverEventSelectorTests` | Ended events, day boundaries, current all-day events, and the 48-hour limit |
+| `PopoverEventSelectorTests` | Ended events, day boundaries, current all-day events, and the display-range limit |
 | `PreferencesTests` | Defaults and persistence for display, language, and appearance settings |
 | `ReminderIslandLayoutTests` | Notch minimums, fixed margins, and screen-width clamping |
 | `ReminderSchedulerTests` | Automatic alarms, all-day policy, recurring-event identities, and direct timer intervals |
@@ -243,14 +243,13 @@ Local source builds are ad-hoc signed and intentionally disable automatic update
 From CalendarBar's settings page, users can:
 
 - Include or exclude individual calendars
-- Choose a 1–72 hour menu bar look-ahead range
-- Control how early the next event appears while another event is in progress
+- Choose a 0–14 day display range shared by the dropdown and menu bar
 - Show or hide ongoing timed events
-- Follow the system appearance or force light/dark mode
-- Follow the system language or choose English/Simplified Chinese
+- Automatically follow the system appearance
+- Automatically follow the system language (English/Simplified Chinese supported)
 - Register or unregister the app as a login item
 
-The expanded schedule intentionally uses a fixed rolling 48-hour horizon; the configurable look-ahead range affects the concise menu bar summary.
+The expanded schedule and concise menu bar summary share the same configurable display range.
 
 ## Current scope
 

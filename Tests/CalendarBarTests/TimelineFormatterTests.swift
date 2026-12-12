@@ -19,17 +19,17 @@ final class TimelineFormatterTests: XCTestCase {
     }
 
     func testMenuBarDurationMatchesRequestedWording() {
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(87 * 60, usesPlural: false), "87m")
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(88 * 60, usesPlural: true), "88m")
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(60, usesPlural: true), "1m")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(87 * 60), "87m")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(88 * 60), "88m")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(60), "1m")
     }
 
     func testMenuBarDurationSwitchesToHoursAfterNinetyMinutes() {
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(90 * 60, usesPlural: false), "90m")
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(91 * 60, usesPlural: false), "1h 31m")
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(123 * 60, usesPlural: false), "2h 3m")
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(121 * 60, usesPlural: true), "2h 1m")
-        XCTAssertEqual(TimelineFormatter.menuBarDuration(120 * 60, usesPlural: true), "2h")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(90 * 60), "90m")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(91 * 60), "1h 31m")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(123 * 60), "2h 3m")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(121 * 60), "2h 1m")
+        XCTAssertEqual(TimelineFormatter.menuBarDuration(120 * 60), "2h")
     }
 
     func testAllDayMenuBarLabelUsesOnlyItsTitle() {
@@ -43,6 +43,38 @@ final class TimelineFormatterTests: XCTestCase {
         )
 
         XCTAssertEqual(TimelineFormatter.relativeLabel(for: event, now: now), "全天计划")
+    }
+
+    func testUpcomingAllDayLabelUsesOnlyItsTitle() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let event = CalendarEvent(
+            id: "tomorrow", title: "Dunkin charles river",
+            startDate: now.addingTimeInterval(3_600 + 27 * 60),
+            endDate: now.addingTimeInterval(25 * 3_600), isAllDay: true
+        )
+        XCTAssertEqual(TimelineFormatter.relativeLabel(for: event, now: now),
+                       "Dunkin charles river")
+    }
+
+    func testAllDayLabelSchedulesOnlyEventBoundaries() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        for start in [now.addingTimeInterval(-3_600), now.addingTimeInterval(80)] {
+            let event = CalendarEvent(id: "all-day", title: "Event", startDate: start,
+                                      endDate: now.addingTimeInterval(3_620), isAllDay: true)
+            XCTAssertEqual(StatusUpdatePlanner.nextUpdateDate(events: [event], menuEvents: [event],
+                                                              now: now, lookAheadHours: 24),
+                           start > now ? start : event.endDate)
+        }
+    }
+
+    func testFutureAllDaySchedulesDisplayRangeEntry() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let event = CalendarEvent(id: "future", title: "Event",
+                                  startDate: now.addingTimeInterval(90_000),
+                                  endDate: now.addingTimeInterval(180_000), isAllDay: true)
+        XCTAssertEqual(StatusUpdatePlanner.nextUpdateDate(events: [event], menuEvents: [],
+                                                          now: now, lookAheadHours: 24),
+                       now.addingTimeInterval(3_600.5))
     }
 
     func testSingleMenuBarEventAllowsFortyTitleCharacters() {
@@ -96,8 +128,7 @@ final class TimelineFormatterTests: XCTestCase {
             events: [event],
             menuEvents: [event],
             now: now,
-            lookAheadHours: 24,
-            upcomingWhileCurrentHours: 5
+            lookAheadHours: 24
         )
 
         XCTAssertEqual(nextDate, now.addingTimeInterval(20))

@@ -25,7 +25,7 @@ final class TimelineStore: ObservableObject {
 
     private let repository: any CalendarRepository
     private let dateProvider: any DateProvider
-    private let logger = Logger(subsystem: "com.benjamin.CalendarBar", category: "timeline")
+    private let logger = Logger.app("timeline")
     private var statusUpdateTimer: Timer?
     private var eventStoreRefreshTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
@@ -57,19 +57,6 @@ final class TimelineStore: ObservableObject {
         statusUpdateTimer?.invalidate()
         eventStoreRefreshTask?.cancel()
         refreshTask?.cancel()
-    }
-
-    var selectedCalendarIDs: Set<String> {
-        let available = Set(calendars.map(\.id))
-        let stored = preferences.selectedCalendarIDs.intersection(available)
-        return stored.isEmpty ? available : stored
-    }
-
-    var groupedWeekEvents: [DayEvents] {
-        let calendar = Calendar.autoupdatingCurrent
-        return Dictionary(grouping: weekEvents) { calendar.startOfDay(for: $0.startDate) }
-            .map { DayEvents(day: $0.key, events: $0.value.sorted { $0.startDate < $1.startDate }) }
-            .sorted { $0.day < $1.day }
     }
 
     var statusText: String {
@@ -133,12 +120,18 @@ final class TimelineStore: ObservableObject {
                 let snapshot = try await repository.fetchTimeline(
                     now: fetchDate,
                     selectedCalendarIDs: storedSelection,
-                    dayCount: 7
+                    dayCount: Preferences.allowedDisplayDays.upperBound + 1
                 )
                 guard !Task.isCancelled else { return }
                 self.now = self.dateProvider.now()
-                self.calendars = snapshot.calendars
-                self.weekEvents = snapshot.events
+                // Most refreshes return identical data. Publishing only real
+                // changes spares the views and the reminder scheduler.
+                if self.calendars != snapshot.calendars {
+                    self.calendars = snapshot.calendars
+                }
+                if self.weekEvents != snapshot.events {
+                    self.weekEvents = snapshot.events
+                }
                 self.lastSuccessfulRefresh = self.now
                 self.lastErrorMessage = nil
                 self.logger.info(
@@ -198,13 +191,17 @@ final class TimelineStore: ObservableObject {
         }
     }
 
+    var displayRangeEnd: Date {
+        now.addingTimeInterval(TimeInterval(preferences.lookAheadHours * 3_600))
+    }
+
     private func rebuildMenuEvents() {
         let selection = MenuEventSelector.select(
             from: weekEvents,
             now: now,
             lookAheadHours: preferences.lookAheadHours,
-            upcomingWhileCurrentHours: preferences.upcomingWhileCurrentHours,
-            includesCurrentTimedEvent: preferences.showsCurrentEvent
+            includesCurrentTimedEvent: preferences.showsCurrentEvent,
+            includesAllDayEvents: preferences.showsAllDayEvents
         )
         if menuEvents != selection {
             menuEvents = selection
@@ -222,8 +219,7 @@ final class TimelineStore: ObservableObject {
                 events: weekEvents,
                 menuEvents: menuEvents,
                 now: currentDate,
-                lookAheadHours: preferences.lookAheadHours,
-                upcomingWhileCurrentHours: preferences.upcomingWhileCurrentHours
+                lookAheadHours: preferences.lookAheadHours
               ) else { return }
 
         let interval = max(0.5, nextDate.timeIntervalSince(currentDate))
@@ -246,21 +242,14 @@ final class TimelineStore: ObservableObject {
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &cancellables)
 
-        preferences.$lookAheadHours
-            .dropFirst()
-            .sink { [weak self] _ in self?.rebuildMenuEvents() }
-            .store(in: &cancellables)
-
-        preferences.$upcomingWhileCurrentHours
-            .dropFirst()
-            .sink { [weak self] _ in self?.rebuildMenuEvents() }
-            .store(in: &cancellables)
-
-        preferences.$showsCurrentEvent
-            .dropFirst()
-            .sink { [weak self] _ in self?.rebuildMenuEvents() }
-            .store(in: &cancellables)
-
+        Publishers.Merge3(
+            preferences.$lookAheadHours.dropFirst().map { _ in () },
+            preferences.$showsCurrentEvent.dropFirst().map { _ in () },
+            preferences.$showsAllDayEvents.dropFirst().map { _ in () }
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] _ in self?.rebuildMenuEvents() }
+        .store(in: &cancellables)
     }
 }
 
@@ -269,11 +258,16 @@ enum StatusUpdatePlanner {
         events: [CalendarEvent],
         menuEvents: [CalendarEvent],
         now: Date,
-        lookAheadHours: Int,
-        upcomingWhileCurrentHours: Int
+        lookAheadHours: Int
     ) -> Date? {
-        var candidates: [Date] = []
+        // Runs on every status tick, so track the earliest date directly
+        // instead of collecting every candidate into an array.
+        var earliest: Date?
+        func consider(_ date: Date) {
+            if earliest.map({ date < $0 }) ?? true { earliest = date }
+        }
         let minimumDelay: TimeInterval = 0.25
+        let lookAhead = TimeInterval(lookAheadHours * 3_600)
 
         for event in menuEvents where !event.isAllDay {
             let target = event.startDate > now ? event.startDate : event.endDate
@@ -283,36 +277,27 @@ enum StatusUpdatePlanner {
             let displayedMinutes = TimelineFormatter.minutes(from: interval)
             let nextMinuteDelay = interval - TimeInterval(max(0, displayedMinutes - 1) * 60)
             if nextMinuteDelay > minimumDelay {
-                candidates.append(now.addingTimeInterval(nextMinuteDelay))
+                consider(now.addingTimeInterval(nextMinuteDelay))
             }
-            candidates.append(target)
+            consider(target)
         }
 
         for event in events {
             if event.startDate.timeIntervalSince(now) > minimumDelay {
-                candidates.append(event.startDate)
+                consider(event.startDate)
             }
             if event.endDate.timeIntervalSince(now) > minimumDelay {
-                candidates.append(event.endDate)
+                consider(event.endDate)
             }
 
-            guard !event.isAllDay else { continue }
-            let lookAheadEntry = event.startDate.addingTimeInterval(
-                -TimeInterval(lookAheadHours * 3_600)
-            )
+            // The range excludes its endpoint; refresh just after entry.
+            let lookAheadEntry = event.startDate.addingTimeInterval(-lookAhead + 0.5)
             if lookAheadEntry.timeIntervalSince(now) > minimumDelay {
-                candidates.append(lookAheadEntry)
-            }
-
-            let concurrentEntry = event.startDate.addingTimeInterval(
-                -TimeInterval(upcomingWhileCurrentHours * 3_600)
-            )
-            if concurrentEntry.timeIntervalSince(now) > minimumDelay {
-                candidates.append(concurrentEntry)
+                consider(lookAheadEntry)
             }
         }
 
-        return candidates.min()
+        return earliest
     }
 }
 
@@ -321,41 +306,29 @@ enum MenuEventSelector {
         from events: [CalendarEvent],
         now: Date,
         lookAheadHours: Int,
-        upcomingWhileCurrentHours: Int,
-        includesCurrentTimedEvent: Bool
+        includesCurrentTimedEvent: Bool,
+        includesAllDayEvents: Bool = true
     ) -> [CalendarEvent] {
         let limit = now.addingTimeInterval(TimeInterval(lookAheadHours * 3_600))
 
         let allDay = events
-            .filter { $0.isAllDay && $0.startDate <= now && $0.endDate > now }
-            .min { lhs, rhs in
-                if lhs.startDate == rhs.startDate { return lhs.endDate < rhs.endDate }
-                return lhs.startDate < rhs.startDate
+            .filter {
+                includesAllDayEvents && $0.isAllDay && $0.endDate > now
+                    && ($0.startDate <= now || $0.startDate < limit)
             }
+            .min(by: CalendarEvent.startsBefore)
 
         let timed = events.filter {
-            !$0.isAllDay && $0.endDate > now && $0.startDate <= limit
+            !$0.isAllDay && $0.endDate > now && $0.startDate < limit
         }
         let currentEvents = includesCurrentTimedEvent
             ? timed
                 .filter { $0.startDate <= now && $0.endDate > now }
-                .sorted { lhs, rhs in
-                    if lhs.startDate == rhs.startDate { return lhs.endDate < rhs.endDate }
-                    return lhs.startDate < rhs.startDate
-                }
+                .sorted(by: CalendarEvent.startsBefore)
             : []
-        let nearestUpcoming = timed
+        let upcoming = timed
             .filter { $0.startDate > now }
             .min { $0.startDate < $1.startDate }
-        let upcoming: CalendarEvent?
-        if !currentEvents.isEmpty {
-            let concurrentLimit = now.addingTimeInterval(
-                TimeInterval(upcomingWhileCurrentHours * 3_600)
-            )
-            upcoming = nearestUpcoming.flatMap { $0.startDate <= concurrentLimit ? $0 : nil }
-        } else {
-            upcoming = nearestUpcoming
-        }
 
         return [allDay].compactMap { $0 } + currentEvents + [upcoming].compactMap { $0 }
     }

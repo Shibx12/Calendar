@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import QuartzCore
 import SwiftUI
 
@@ -21,7 +20,6 @@ final class PopoverCoordinator {
         backing: .buffered,
         defer: false
     )
-    private var cancellables = Set<AnyCancellable>()
     private var globalClickMonitor: Any?
     private var localEventMonitor: Any?
     private var preferredPanelHeight: CGFloat = 360
@@ -35,7 +33,6 @@ final class PopoverCoordinator {
         self.actions = actions
         self.anchorButton = anchorButton
         configurePanel()
-        observeAppearance()
     }
 
     func toggle() {
@@ -54,7 +51,6 @@ final class PopoverCoordinator {
 
     func stop() {
         stopEventMonitoring()
-        cancellables.removeAll()
         panel.orderOut(nil)
     }
 
@@ -72,13 +68,17 @@ final class PopoverCoordinator {
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
         panel.becomesKeyOnlyIfNeeded = true
-        applyAppearance(store.preferences.appearance)
+        panel.appearance = nil
         let hostingController = NSHostingController(
             rootView: CalendarPopoverView(
                 service: store,
                 navigation: navigation,
                 onPreferredHeightChange: { [weak self] height in
                     self?.resizePanel(to: height)
+                },
+                onOpenCalendar: { [weak self] in
+                    self?.closePanel(animated: false)
+                    self?.actions.openCalendar()
                 },
                 onOpenEvent: { [weak self] event in
                     self?.closePanel(animated: false)
@@ -98,27 +98,12 @@ final class PopoverCoordinator {
         panel.contentView?.layer?.masksToBounds = true
     }
 
-    private func observeAppearance() {
-        store.preferences.$appearance
-            .removeDuplicates()
-            .sink { [weak self] in self?.applyAppearance($0) }
-            .store(in: &cancellables)
-    }
-
-    private func applyAppearance(_ appearance: AppAppearance) {
-        switch appearance {
-        case .system: panel.appearance = nil
-        case .light: panel.appearance = NSAppearance(named: .aqua)
-        case .dark: panel.appearance = NSAppearance(named: .darkAqua)
-        }
-    }
-
     private func resizePanel(to requestedHeight: CGFloat) {
         guard requestedHeight.isFinite, requestedHeight > 0 else { return }
-        let screenHeight = anchorButton()?.window?.screen?.visibleFrame.height
-            ?? NSScreen.main?.visibleFrame.height
-            ?? 900
-        let height = min(requestedHeight, floor(screenHeight / 2))
+        let height = clampedToScreen(requestedHeight)
+        // SwiftUI can report the same target while the window is between
+        // frames. Do not restart an in-flight resize toward that same target.
+        guard abs(preferredPanelHeight - height) >= 1 else { return }
         preferredPanelHeight = height
         let newSize = NSSize(width: AppLayout.popoverWidth, height: height)
         guard panel.contentLayoutRect.size != newSize else { return }
@@ -130,15 +115,21 @@ final class PopoverCoordinator {
                 width: currentFrame.width,
                 height: height
             )
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                panel.setFrame(targetFrame, display: true)
+                return
+            }
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.34
+                let curve = AppMotion.pageControlPoints
+                context.duration = AppMotion.pageDuration
                 context.timingFunction = CAMediaTimingFunction(
-                    controlPoints: 0.2,
-                    0.8,
-                    0.2,
-                    1
+                    controlPoints: curve.0,
+                    curve.1,
+                    curve.2,
+                    curve.3
                 )
-                context.allowsImplicitAnimation = true
+                // Animate the window frame only. SwiftUI owns page content motion.
+                context.allowsImplicitAnimation = false
                 panel.animator().setFrame(targetFrame, display: true)
             }
         } else {
@@ -146,21 +137,27 @@ final class PopoverCoordinator {
         }
     }
 
-    private func present() {
+    /// The panel never grows past the visible frame of the menu bar's screen.
+    private func clampedToScreen(_ height: CGFloat) -> CGFloat {
         let screenHeight = anchorButton()?.window?.screen?.visibleFrame.height
             ?? NSScreen.main?.visibleFrame.height
             ?? 900
-        let height = min(preferredPanelHeight, floor(screenHeight / 2))
+        return min(height, floor(screenHeight - 22))
+    }
+
+    private func present() {
+        let height = clampedToScreen(preferredPanelHeight)
         let size = NSSize(width: AppLayout.popoverWidth, height: height)
         let finalFrame = targetPanelFrame(for: size)
-        let startFrame = finalFrame.offsetBy(dx: 0, dy: 8)
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let startFrame = reduceMotion ? finalFrame : finalFrame.offsetBy(dx: 0, dy: 8)
         panel.setFrame(startFrame, display: true)
         panel.alphaValue = 0
         panel.orderFront(nil)
         panel.makeKey()
         startEventMonitoring()
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.32
+            context.duration = reduceMotion ? 0 : 0.32
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             context.allowsImplicitAnimation = true
             panel.animator().alphaValue = 1
@@ -171,7 +168,7 @@ final class PopoverCoordinator {
     private func closePanel(animated: Bool = true) {
         guard panel.isVisible else { return }
         stopEventMonitoring()
-        guard animated else {
+        guard animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             finishHidingPanel()
             return
         }

@@ -8,12 +8,47 @@ enum L10n {
         return .module
     }()
 
-    private static var currentBundle: Bundle {
-        guard let identifier = AppLanguage.stored(in: .standard).localizationIdentifier,
-              let bundle = localizedBundle(for: identifier) else {
-            return resourceBundle
+    /// Every label goes through `text(_:)`, often dozens of times per render,
+    /// so the bundle lookup is resolved once per language order.
+    private final class BundleCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var languages: [String]?
+        private var bundle: Bundle?
+
+        func bundle(for languages: [String], resolve: () -> Bundle) -> Bundle {
+            lock.lock()
+            defer { lock.unlock() }
+            if let cached = bundle, self.languages == languages { return cached }
+            let resolved = resolve()
+            self.languages = languages
+            bundle = resolved
+            return resolved
         }
-        return bundle
+    }
+
+    private static let bundleCache = BundleCache()
+
+    /// Read the system language order, ignoring retired per-app overrides.
+    /// Only this one key is read; copying the whole global domain is costly.
+    private static var systemLanguages: [String] {
+        CFPreferencesCopyValue(
+            "AppleLanguages" as CFString,
+            kCFPreferencesAnyApplication,
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost
+        ) as? [String] ?? Locale.preferredLanguages
+    }
+
+    private static var currentBundle: Bundle {
+        let languages = systemLanguages
+        return bundleCache.bundle(for: languages) {
+            guard let language = Bundle.preferredLocalizations(
+                from: resourceBundle.localizations, forPreferences: languages
+            ).first, let bundle = localizedBundle(for: language) else {
+                return resourceBundle
+            }
+            return bundle
+        }
     }
 
     /// SwiftPM normalizes localization directory names to lowercase in some
@@ -38,7 +73,7 @@ enum L10n {
     }
 
     static var locale: Locale {
-        Locale(identifier: currentBundle.preferredLocalizations.first ?? "en")
+        .autoupdatingCurrent
     }
 
     static func format(_ key: String, _ arguments: CVarArg...) -> String {

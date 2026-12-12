@@ -3,7 +3,7 @@ import OSLog
 
 @MainActor
 final class AppCoordinator {
-    private let logger = Logger(subsystem: "com.benjamin.CalendarBar", category: "lifecycle")
+    private let logger = Logger.app("lifecycle")
     private let store: TimelineStore
     private let updates: UpdateController
     private let statusItem: StatusItemController

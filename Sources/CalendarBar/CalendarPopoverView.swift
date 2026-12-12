@@ -15,19 +15,22 @@ struct CalendarPopoverView: View {
     @ObservedObject var navigation: PopoverNavigationModel
     @ObservedObject private var preferences: Preferences
     let onPreferredHeightChange: (CGFloat) -> Void
+    let onOpenCalendar: () -> Void
     let onOpenEvent: (CalendarEvent) -> Void
     let onJoinMeeting: (URL) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scheduleContentHeight: CGFloat = 0
     @State private var settingsContentHeight: CGFloat = 0
 
-    private let calendar = Calendar.autoupdatingCurrent
-    private let pageAnimation = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.34)
-    private let popoverLookAhead: TimeInterval = 48 * 3_600
+    private var pageAnimation: Animation? {
+        reduceMotion ? nil : AppMotion.page
+    }
 
     init(
         service: TimelineStore,
         navigation: PopoverNavigationModel,
         onPreferredHeightChange: @escaping (CGFloat) -> Void,
+        onOpenCalendar: @escaping () -> Void,
         onOpenEvent: @escaping (CalendarEvent) -> Void,
         onJoinMeeting: @escaping (URL) -> Void
     ) {
@@ -35,44 +38,41 @@ struct CalendarPopoverView: View {
         self.navigation = navigation
         preferences = service.preferences
         self.onPreferredHeightChange = onPreferredHeightChange
+        self.onOpenCalendar = onOpenCalendar
         self.onOpenEvent = onOpenEvent
         self.onJoinMeeting = onJoinMeeting
     }
 
     var body: some View {
         ZStack(alignment: .top) {
-            VisualEffectView(material: .popover)
-                .ignoresSafeArea()
+            PopoverBackground().ignoresSafeArea()
 
-            ZStack(alignment: .top) {
-                if navigation.showingSettings {
+            // A hidden page must not contribute its intrinsic height to the
+            // visible page. Both pages use the panel's actual viewport bounds.
+            GeometryReader { geometry in
+                ZStack(alignment: .top) {
                     SettingsView(
                         service: service,
+                        maximumHeight: maximumSettingsHeight,
                         onSelectCalendar: hideSettings,
                         onContentHeightChange: { height in
                             guard abs(settingsContentHeight - height) >= 1 else { return }
                             settingsContentHeight = height
                         }
                     )
-                    .transition(
-                        .asymmetric(
-                            insertion: .move(edge: .trailing).combined(with: .opacity),
-                            removal: .move(edge: .trailing).combined(with: .opacity)
-                        )
-                    )
-                    .zIndex(1)
-                } else {
-                    schedulePage
-                        .transition(
-                            .asymmetric(
-                                insertion: .move(edge: .leading).combined(with: .opacity),
-                                removal: .move(edge: .leading).combined(with: .opacity)
-                            )
-                        )
-                        .zIndex(0)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                    .offset(x: navigation.showingSettings ? 0 : AppLayout.popoverWidth)
+                    .allowsHitTesting(navigation.showingSettings)
+                    .accessibilityHidden(!navigation.showingSettings)
+
+                    content
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                        .offset(x: navigation.showingSettings ? -AppLayout.popoverWidth : 0)
+                        .allowsHitTesting(!navigation.showingSettings)
+                        .accessibilityHidden(navigation.showingSettings)
                 }
+                .clipped()
             }
-            .clipped()
         }
         // The AppKit panel owns height animation. Filling its current bounds
         // avoids a second, competing SwiftUI size animation during page swaps.
@@ -80,24 +80,16 @@ struct CalendarPopoverView: View {
         .frame(width: AppLayout.popoverWidth)
         .background(
             TrackpadSwipeMonitor(
-                onSwipeLeft: hideSettingsFromSwipe,
-                onSwipeRight: showSettingsFromSwipe
+                onSwipeLeft: hideSettings,
+                onSwipeRight: showSettings
             )
         )
-        .preferredColorScheme(nil)
-        .environment(\.locale, selectedLocale)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .transaction { transaction in
+            if reduceMotion { transaction.disablesAnimations = true }
+        }
         .onAppear { reportPreferredHeight() }
         .onChange(of: preferredHeight) { _ in reportPreferredHeight() }
-    }
-
-    private var selectedLocale: Locale {
-        _ = preferences.appLanguage
-        return L10n.locale
-    }
-
-    private var schedulePage: some View {
-        content
     }
 
     @ViewBuilder
@@ -125,20 +117,28 @@ struct CalendarPopoverView: View {
     }
 
     private var schedule: some View {
-        ScrollView {
+        // Group once per render; every row below reads from this result.
+        let sections = daySections
+        return ScrollView {
             VStack(spacing: 10) {
-                LazyVStack(spacing: 16) {
-                    if daysWithEvents.isEmpty {
-                        Text(L10n.text("schedule.no_upcoming_events"))
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 28)
+                VStack(spacing: 16) {
+                    if sections.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: 22, weight: .light))
+                                .symbolRenderingMode(.hierarchical)
+                                .accessibilityHidden(true)
+                            Text(L10n.text("schedule.no_upcoming_events"))
+                                .font(.body)
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 22)
                     } else {
-                        ForEach(daysWithEvents, id: \.self) { day in
+                        ForEach(sections) { section in
                             DaySection(
-                                day: day,
-                                events: events(on: day),
+                                day: section.day,
+                                events: section.events,
                                 now: service.now,
                                 onOpenEvent: onOpenEvent,
                                 onJoinMeeting: onJoinMeeting
@@ -161,6 +161,8 @@ struct CalendarPopoverView: View {
             }
         }
         .scrollIndicators(.hidden)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpenCalendar)
     }
 
     private var preferredHeight: CGFloat {
@@ -178,83 +180,61 @@ struct CalendarPopoverView: View {
             return 360
         case .granted:
             if scheduleContentHeight > 0 { return scheduleContentHeight }
-            let dayHeights = daysWithEvents.reduce(CGFloat.zero) { total, day in
-                let count = events(on: day).count
+            let sections = daySections
+            let dayHeights = sections.reduce(CGFloat.zero) { total, section in
+                let count = section.events.count
                 let rows = CGFloat(count) * 51
                 let rowSpacing = CGFloat(max(0, count - 1)) * 5
                 return total + 25 + rows + rowSpacing
             }
-            let sectionSpacing = CGFloat(daysWithEvents.count) * 16
+            let sectionSpacing = CGFloat(sections.count) * 16
             return 38 + dayHeights + sectionSpacing + 40
         }
     }
 
-    private var maximumPopoverHeight: CGFloat {
+    private var availableScreenHeight: CGFloat {
         let mouseLocation = NSEvent.mouseLocation
         let activeScreen = NSScreen.screens.first {
             NSMouseInRect(mouseLocation, $0.frame, false)
         } ?? NSScreen.main
-        return floor((activeScreen?.visibleFrame.height ?? 900) / 2)
+        return activeScreen?.visibleFrame.height ?? 900
+    }
+
+    private var maximumSettingsHeight: CGFloat {
+        floor(availableScreenHeight - 22)
+    }
+
+    private var maximumPopoverHeight: CGFloat {
+        navigation.showingSettings ? maximumSettingsHeight : floor(availableScreenHeight / 2)
     }
 
     private func reportPreferredHeight() {
-        let height = preferredHeight
-        DispatchQueue.main.async {
-            onPreferredHeightChange(height)
-        }
+        onPreferredHeightChange(preferredHeight)
     }
 
     private func showSettings() {
-        guard !navigation.showingSettings else { return }
-        withAnimation(pageAnimation) {
-            navigation.showingSettings = true
-        }
+        setShowingSettings(true)
     }
 
     private func hideSettings() {
-        guard navigation.showingSettings else { return }
+        setShowingSettings(false)
+    }
+
+    private func setShowingSettings(_ showingSettings: Bool) {
+        guard navigation.showingSettings != showingSettings else { return }
         withAnimation(pageAnimation) {
-            navigation.showingSettings = false
+            navigation.showingSettings = showingSettings
+            // Start the AppKit resize in the same turn as the page slide.
+            reportPreferredHeight()
         }
     }
 
-    private func showSettingsFromSwipe() {
-        guard !navigation.showingSettings else { return }
-        withAnimation(pageAnimation) {
-            navigation.showingSettings = true
-        }
-    }
-
-    private func hideSettingsFromSwipe() {
-        hideSettings()
-    }
-
-    /// Include every calendar date touched by the rolling 48-hour window.
-    /// Depending on the current time, this spans portions of three dates.
-    private var visibleDays: [Date] {
-        let start = calendar.startOfDay(for: service.now)
-        let last = calendar.startOfDay(for: popoverEnd)
-        let dayCount = calendar.dateComponents([.day], from: start, to: last).day ?? 0
-        return (0...max(0, dayCount)).compactMap {
-            calendar.date(byAdding: .day, value: $0, to: start)
-        }
-    }
-
-    private var popoverEnd: Date {
-        service.now.addingTimeInterval(popoverLookAhead)
-    }
-
-    private var daysWithEvents: [Date] {
-        visibleDays.filter { !events(on: $0).isEmpty }
-    }
-
-    private func events(on day: Date) -> [CalendarEvent] {
-        PopoverEventSelector.events(
-            on: day,
+    /// The dropdown and menu bar share the same rolling display range.
+    private var daySections: [DayEvents] {
+        PopoverEventSelector.sections(
             from: service.weekEvents,
             now: service.now,
-            until: popoverEnd,
-            calendar: calendar
+            until: service.displayRangeEnd
         )
     }
 }
@@ -291,10 +271,7 @@ struct PagePositionIndicator: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(
-            .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.34),
-            value: showingSettings
-        )
+        .animation(AppMotion.page, value: showingSettings)
         .help(L10n.text("navigation.swipe_hint"))
         .accessibilityLabel(L10n.text("navigation.page_control"))
         .accessibilityValue(
@@ -309,6 +286,26 @@ struct PagePositionIndicator: View {
 }
 
 enum PopoverEventSelector {
+    /// Groups the unfinished events inside the display range by day in a
+    /// single pass. An event that began on an earlier day and is still running
+    /// is listed under today, matching what the menu bar shows.
+    static func sections(
+        from events: [CalendarEvent],
+        now: Date,
+        until end: Date,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> [DayEvents] {
+        let today = calendar.startOfDay(for: now)
+        var eventsByDay: [Date: [CalendarEvent]] = [:]
+        for event in events where event.endDate > now && event.startDate < end {
+            let day = max(today, calendar.startOfDay(for: event.startDate))
+            eventsByDay[day, default: []].append(event)
+        }
+        return eventsByDay.keys.sorted().map { day in
+            DayEvents(day: day, events: eventsByDay[day] ?? [])
+        }
+    }
+
     static func events(
         on day: Date,
         from events: [CalendarEvent],
@@ -316,11 +313,10 @@ enum PopoverEventSelector {
         until end: Date,
         calendar: Calendar = .autoupdatingCurrent
     ) -> [CalendarEvent] {
-        events.filter {
-            $0.endDate > now
-                && $0.startDate < end
-                && calendar.isDate($0.startDate, inSameDayAs: day)
-        }
+        let targetDay = calendar.startOfDay(for: day)
+        return sections(from: events, now: now, until: end, calendar: calendar)
+            .first { $0.day == targetDay }?
+            .events ?? []
     }
 }
 
@@ -375,13 +371,14 @@ private struct EventRow: View {
     let now: Date
     let onOpen: () -> Void
     let onJoinMeeting: (URL) -> Void
+    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 0) {
             Button(action: onOpen) {
                 HStack(spacing: 11) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color(nsColor: event.calendarColor.nsColor))
+                        .fill(calendarColor)
                         .frame(width: 3.5)
                         .accessibilityHidden(true)
 
@@ -432,8 +429,36 @@ private struct EventRow: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isActive ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.035))
+                .fill(rowFill)
         )
+        .overlay(alignment: .bottom) {
+            if let progress {
+                ElapsedBar(progress: progress, color: calendarColor)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 3)
+            }
+        }
+        .onHover { isHovered = $0 }
+    }
+
+    private var calendarColor: Color {
+        Color(nsColor: event.calendarColor.nsColor)
+    }
+
+    /// How far an in-progress timed event has run, from 0 to 1.
+    private var progress: Double? {
+        guard isActive else { return nil }
+        let duration = event.endDate.timeIntervalSince(event.startDate)
+        guard duration > 0 else { return nil }
+        return min(1, max(0, now.timeIntervalSince(event.startDate) / duration))
+    }
+
+    /// Rows are clickable, so they respond to the pointer like menu items.
+    private var rowFill: Color {
+        if isActive {
+            return Color.accentColor.opacity(isHovered ? 0.15 : 0.09)
+        }
+        return Color.primary.opacity(isHovered ? 0.075 : 0.035)
     }
 
     private var isActive: Bool {
@@ -444,11 +469,23 @@ private struct EventRow: View {
         if event.isAllDay { return L10n.text("event.all_day") }
         let style = Date.FormatStyle(date: .omitted, time: .shortened)
             .locale(L10n.locale)
-        return "\(event.startDate.formatted(style)) – \(event.endDate.formatted(style))"
+        // An overnight event names its end day, so 22:00 – 02:00 is not
+        // mistaken for an event that ends before it starts.
+        let endsSameDay = Calendar.autoupdatingCurrent.isDate(
+            event.endDate,
+            inSameDayAs: event.startDate
+        )
+        let endStyle = endsSameDay ? style : style.weekday(.abbreviated)
+        return "\(event.startDate.formatted(style)) – \(event.endDate.formatted(endStyle))"
     }
 
     private var accessibilityLabel: String {
-        let state = isActive ? L10n.text("event.active_suffix") : ""
+        let state = isActive
+            ? L10n.text("event.active_suffix") + ", " + L10n.format(
+                "reminder.remaining_format",
+                TimelineFormatter.compactDuration(event.endDate.timeIntervalSince(now))
+            )
+            : ""
         let location = event.location.map { L10n.format("event.location_suffix", $0) } ?? ""
         return L10n.format(
             "event.accessibility_format",
@@ -457,6 +494,26 @@ private struct EventRow: View {
             timeLabel,
             location
         )
+    }
+}
+
+/// A hairline showing how much of an in-progress event has elapsed.
+private struct ElapsedBar: View {
+    let progress: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                Capsule(style: .continuous)
+                    .fill(color.opacity(0.7))
+                    .frame(width: max(2, proxy.size.width * progress))
+            }
+        }
+        .frame(height: 2)
+        .accessibilityHidden(true)
     }
 }
 

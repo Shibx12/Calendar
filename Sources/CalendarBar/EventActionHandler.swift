@@ -3,7 +3,20 @@ import OSLog
 
 @MainActor
 final class EventActionHandler {
-    private let logger = Logger(subsystem: "com.benjamin.CalendarBar", category: "event-actions")
+    private let logger = Logger.app("event-actions")
+
+    func openCalendar() {
+        guard let applicationURL = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: "com.apple.iCal"
+        ) else {
+            logger.error("Unable to locate Apple Calendar")
+            return
+        }
+        NSWorkspace.shared.openApplication(
+            at: applicationURL,
+            configuration: NSWorkspace.OpenConfiguration()
+        )
+    }
 
     func openEvent(_ event: CalendarEvent) {
         if let url = AppleCalendarLink.eventURL(for: event), NSWorkspace.shared.open(url) {

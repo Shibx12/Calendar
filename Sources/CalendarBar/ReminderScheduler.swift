@@ -136,7 +136,7 @@ final class ReminderScheduler {
     private let reminderTimer: any ReminderTimer
     private let delivery: any ReminderDelivery
     private let dateProvider: any DateProvider
-    private let logger = Logger(subsystem: "com.benjamin.CalendarBar", category: "reminders")
+    private let logger = Logger.app("reminders")
     private var moments: [ScheduledReminder] = []
     private var firedReminderDates: [String: TimeInterval]
 
@@ -225,7 +225,9 @@ final class ReminderScheduler {
 
     private func pruneHistory(now: Date) {
         let cutoff = now.addingTimeInterval(-2 * 86_400).timeIntervalSince1970
-        firedReminderDates = firedReminderDates.filter { $0.value >= cutoff }
-        historyStore.save(firedReminderDates)
+        let retained = firedReminderDates.filter { $0.value >= cutoff }
+        guard retained.count != firedReminderDates.count else { return }
+        firedReminderDates = retained
+        historyStore.save(retained)
     }
 }

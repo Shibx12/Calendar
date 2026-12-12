@@ -2,28 +2,19 @@ import XCTest
 @testable import CalendarBar
 
 final class LocalizationTests: XCTestCase {
-    func testInAppLanguageOverrideSelectsRequestedBundle() {
+    func testRetiredAppLanguageSettingDoesNotOverrideSystemLanguage() {
         let defaults = UserDefaults.standard
-        let previousValue = defaults.object(forKey: AppLanguage.defaultsKey)
-        let previousSystemValue = defaults.object(forKey: AppLanguage.systemDefaultsKey)
+        let previousValue = defaults.object(forKey: "appLanguage")
         defer {
-            if let previousValue {
-                defaults.set(previousValue, forKey: AppLanguage.defaultsKey)
-            } else {
-                defaults.removeObject(forKey: AppLanguage.defaultsKey)
-            }
-            if let previousSystemValue {
-                defaults.set(previousSystemValue, forKey: AppLanguage.systemDefaultsKey)
-            } else {
-                defaults.removeObject(forKey: AppLanguage.systemDefaultsKey)
-            }
+            if let previousValue { defaults.set(previousValue, forKey: "appLanguage") }
+            else { defaults.removeObject(forKey: "appLanguage") }
         }
-
-        AppLanguage.english.persist(in: defaults)
-        XCTAssertEqual(L10n.text("settings.language"), "Language")
-
-        AppLanguage.simplifiedChinese.persist(in: defaults)
-        XCTAssertEqual(L10n.text("settings.language"), "语言")
+        let systemText = L10n.text("settings.display_range")
+        defaults.set("en", forKey: "appLanguage")
+        XCTAssertEqual(L10n.text("settings.display_range"), systemText)
+        defaults.set("zh-Hans", forKey: "appLanguage")
+        XCTAssertEqual(L10n.text("settings.display_range"), systemText)
+        XCTAssertEqual(L10n.locale.identifier, Locale.autoupdatingCurrent.identifier)
     }
 
     func testEnglishResourcesAreAvailable() {
@@ -38,10 +29,6 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(
             L10n.text("navigation.swipe_hint", language: "en"),
             "Swipe horizontally to switch pages"
-        )
-        XCTAssertEqual(
-            L10n.text("appearance.system", language: "en"),
-            "Follow System"
         )
     }
 

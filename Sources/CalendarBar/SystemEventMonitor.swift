@@ -14,42 +14,32 @@ final class SystemEventMonitor {
 
     func start() {
         guard observers.isEmpty, workspaceObservers.isEmpty else { return }
-        observers.append(
-            NotificationCenter.default.addObserver(
-                forName: .EKEventStoreChanged,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.onCalendarStoreChange?() }
+        let center = NotificationCenter.default
+        observers = [
+            observe(.EKEventStoreChanged, on: center) { $0.onCalendarStoreChange?() },
+            observe(.NSSystemClockDidChange, on: center) { $0.onClockChange?() },
+            observe(.NSCalendarDayChanged, on: center) { $0.onDayChange?() }
+        ]
+        workspaceObservers = [
+            observe(NSWorkspace.didWakeNotification, on: NSWorkspace.shared.notificationCenter) {
+                $0.onWake?()
             }
-        )
-        observers.append(
-            NotificationCenter.default.addObserver(
-                forName: NSNotification.Name.NSSystemClockDidChange,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.onClockChange?() }
+        ]
+    }
+
+    /// Observers are delivered on the main queue, so the callback runs
+    /// synchronously rather than through an extra Task hop.
+    private func observe(
+        _ name: Notification.Name,
+        on center: NotificationCenter,
+        handler: @escaping @MainActor (SystemEventMonitor) -> Void
+    ) -> NSObjectProtocol {
+        center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                handler(self)
             }
-        )
-        observers.append(
-            NotificationCenter.default.addObserver(
-                forName: .NSCalendarDayChanged,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.onDayChange?() }
-            }
-        )
-        workspaceObservers.append(
-            NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didWakeNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.onWake?() }
-            }
-        )
+        }
     }
 
     func stop() {

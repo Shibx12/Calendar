@@ -4,7 +4,7 @@ import Sparkle
 
 @MainActor
 final class UpdateController {
-    private let logger = Logger(subsystem: "com.benjamin.CalendarBar", category: "updates")
+    private let logger = Logger.app("updates")
     private var controller: SPUStandardUpdaterController?
 
     init(bundle: Bundle = .main) {

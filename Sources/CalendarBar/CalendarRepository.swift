@@ -70,10 +70,7 @@ actor EventKitCalendarRepository: CalendarRepository {
         )
         let events = store.events(matching: predicate)
             .map(Self.makeEvent)
-            .sorted { lhs, rhs in
-                if lhs.startDate == rhs.startDate { return lhs.endDate < rhs.endDate }
-                return lhs.startDate < rhs.startDate
-            }
+            .sorted(by: CalendarEvent.startsBefore)
         return CalendarSnapshot(calendars: choices, events: events)
     }
 

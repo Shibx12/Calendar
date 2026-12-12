@@ -39,9 +39,8 @@ final class ReminderCoordinator {
         store.$weekEvents
             .sink { [weak self] in self?.scheduler.update(events: $0) }
             .store(in: &cancellables)
-        store.preferences.$appLanguage
-            .removeDuplicates()
-            .dropFirst()
+        NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.island.dismissImmediately() }
             .store(in: &cancellables)
     }

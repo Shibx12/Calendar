@@ -26,7 +26,6 @@ final class MenuEventSelectorTests: XCTestCase {
             from: [upcoming, current, allDay],
             now: now,
             lookAheadHours: 24,
-            upcomingWhileCurrentHours: 5,
             includesCurrentTimedEvent: true
         )
 
@@ -55,14 +54,13 @@ final class MenuEventSelectorTests: XCTestCase {
             from: [current, upcoming, allDay],
             now: now,
             lookAheadHours: 24,
-            upcomingWhileCurrentHours: 5,
             includesCurrentTimedEvent: false
         )
 
         XCTAssertEqual(selection.map(\.id), ["all-day", "upcoming"])
     }
 
-    func testFutureAllDayEventDoesNotAppearToday() {
+    func testFutureAllDayEventAppearsWithinDisplayRange() {
         let tomorrow = event(
             id: "tomorrow",
             start: now.addingTimeInterval(8 * 3_600),
@@ -74,14 +72,13 @@ final class MenuEventSelectorTests: XCTestCase {
             from: [tomorrow],
             now: now,
             lookAheadHours: 24,
-            upcomingWhileCurrentHours: 5,
             includesCurrentTimedEvent: true
         )
 
-        XCTAssertTrue(selection.isEmpty)
+        XCTAssertEqual(selection.map(\.id), ["tomorrow"])
     }
 
-    func testDistantUpcomingEventIsHiddenWhileCurrentEventIsDisplayed() {
+    func testUpcomingEventUsesSameRangeWhileCurrentEventIsDisplayed() {
         let current = event(
             id: "current",
             start: now.addingTimeInterval(-20 * 60),
@@ -97,14 +94,13 @@ final class MenuEventSelectorTests: XCTestCase {
             from: [current, upcoming],
             now: now,
             lookAheadHours: 24,
-            upcomingWhileCurrentHours: 5,
             includesCurrentTimedEvent: true
         )
 
-        XCTAssertEqual(selection.map(\.id), ["current"])
+        XCTAssertEqual(selection.map(\.id), ["current", "upcoming"])
     }
 
-    func testUpcomingEventAppearsAfterCurrentEventEndsRegardlessOfConcurrentRange() {
+    func testUpcomingEventAppearsAfterCurrentEventEnds() {
         let current = event(
             id: "ended-current",
             start: now.addingTimeInterval(-2 * 3_600),
@@ -120,7 +116,6 @@ final class MenuEventSelectorTests: XCTestCase {
             from: [current, upcoming],
             now: now,
             lookAheadHours: 24,
-            upcomingWhileCurrentHours: 5,
             includesCurrentTimedEvent: true
         )
 
@@ -148,7 +143,6 @@ final class MenuEventSelectorTests: XCTestCase {
             from: [second, upcoming, first],
             now: now,
             lookAheadHours: 24,
-            upcomingWhileCurrentHours: 5,
             includesCurrentTimedEvent: true
         )
 
@@ -156,6 +150,28 @@ final class MenuEventSelectorTests: XCTestCase {
             selection.map(\.id),
             ["first-current", "second-current", "upcoming"]
         )
+    }
+
+    func testAllDayToggleHidesCurrentAndFutureAllDayEvents() {
+        let events = [
+            event(id: "today", start: now.addingTimeInterval(-3_600), end: now.addingTimeInterval(3_600), isAllDay: true),
+            event(id: "tomorrow", start: now.addingTimeInterval(7_200), end: now.addingTimeInterval(90_000), isAllDay: true),
+            event(id: "timed", start: now.addingTimeInterval(600), end: now.addingTimeInterval(1_200))
+        ]
+        XCTAssertEqual(MenuEventSelector.select(from: events, now: now, lookAheadHours: 24,
+                                               includesCurrentTimedEvent: true, includesAllDayEvents: false).map(\.id),
+                       ["timed"])
+    }
+
+    func testAllDaySelectionExcludesEndedEventsAndRangeEndpoint() {
+        let events = [
+            event(id: "ended", start: now.addingTimeInterval(-86_400), end: now, isAllDay: true),
+            event(id: "boundary", start: now.addingTimeInterval(86_400), end: now.addingTimeInterval(172_800), isAllDay: true)
+        ]
+        XCTAssertTrue(MenuEventSelector.select(from: events, now: now, lookAheadHours: 24,
+                                               includesCurrentTimedEvent: true).isEmpty)
+        XCTAssertEqual(MenuEventSelector.select(from: events, now: now, lookAheadHours: 48,
+                                               includesCurrentTimedEvent: true).map(\.id), ["boundary"])
     }
 
     private func event(

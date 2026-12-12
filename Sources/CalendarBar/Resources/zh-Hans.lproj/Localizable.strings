@@ -6,7 +6,6 @@
 "permission.open_settings" = "打开系统设置";
 
 "action.refresh_calendar" = "刷新日历";
-"action.settings" = "设置";
 "action.quit" = "退出 CalendarBar";
 "action.open_in_calendar" = "在 Apple 日历中打开";
 "action.join_meeting" = "加入会议";
@@ -27,30 +26,21 @@
 "event.accessibility_format" = "%1$@%2$@，%3$@%4$@";
 
 "settings.calendars" = "日历";
-"settings.select_all" = "全选";
 "settings.selected" = "已选择";
 "settings.not_selected" = "未选择";
-"settings.display" = "显示";
-"settings.appearance" = "外观";
-"settings.language" = "语言";
-"settings.future_event_range" = "未来事件范围";
-"settings.hours" = "小时";
-"settings.show_next_event" = "下个事件同时显示";
+"settings.general" = "常规";
+"settings.display_range" = "显示范围";
+"settings.day" = "天";
+"settings.days" = "天";
 "settings.show_current_event" = "显示当前事件";
-"settings.system" = "系统";
 "settings.launch_at_login" = "登录时启动";
 
-"appearance.system" = "跟随系统";
-"appearance.light" = "浅色";
-"appearance.dark" = "深色";
 
-"language.system" = "跟随系统";
-"language.english" = "English";
-"language.simplified_chinese" = "简体中文";
 
 "status.calendar_access" = "日历访问";
 "status.free" = "空闲";
-"status.free_tooltip" = "未来 %lld 小时没有日程";
+"status.free_tooltip" = "未来 %lld 天没有日程";
+"status.free_tooltip_one_day" = "未来 1 天没有日程";
 
 "duration.now" = "现在";
 "duration.minutes" = "%lld分钟";
@@ -59,3 +49,14 @@
 "event.remaining_format" = "%1$@ 剩余 %2$@";
 "event.upcoming_format" = "%1$@ %2$@后";
 "reminder.remaining_format" = "剩余 %@";
+
+"action.dismiss_reminder" = "关闭提醒";
+"settings.login_approval" = "请在“系统设置 → 通用 → 登录项与扩展”中允许 CalendarBar。";
+"settings.refresh_error" = "无法刷新日历：%@";
+"settings.decrease_range" = "减少显示天数";
+"settings.increase_range" = "增加显示天数";
+"settings.refreshing" = "正在刷新日历…";
+"settings.refresh_success" = "日历已刷新";
+"settings.refresh_failed" = "日历刷新失败";
+
+"settings.show_all_day_events" = "显示全天日程";

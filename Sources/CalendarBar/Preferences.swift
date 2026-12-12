@@ -1,71 +1,12 @@
 import Foundation
 
-enum AppAppearance: String, CaseIterable, Codable, Identifiable, Sendable {
-    case system
-    case light
-    case dark
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .system: L10n.text("appearance.system")
-        case .light: L10n.text("appearance.light")
-        case .dark: L10n.text("appearance.dark")
-        }
-    }
-}
-
-enum AppLanguage: String, CaseIterable, Codable, Identifiable, Sendable {
-    case system
-    case english = "en"
-    case simplifiedChinese = "zh-Hans"
-
-    static let defaultsKey = "appLanguage"
-    static let systemDefaultsKey = "AppleLanguages"
-
-    var id: Self { self }
-
-    var localizationIdentifier: String? {
-        self == .system ? nil : rawValue
-    }
-
-    static func stored(in defaults: UserDefaults) -> AppLanguage {
-        guard let identifier = defaults.string(forKey: defaultsKey) else {
-            return .system
-        }
-        if identifier.hasPrefix("zh-Hans") { return .simplifiedChinese }
-        if identifier.hasPrefix("en") { return .english }
-        return .system
-    }
-
-    func persist(in defaults: UserDefaults) {
-        if let localizationIdentifier {
-            defaults.set(rawValue, forKey: Self.defaultsKey)
-            defaults.set([localizationIdentifier], forKey: Self.systemDefaultsKey)
-        } else {
-            defaults.removeObject(forKey: Self.defaultsKey)
-            defaults.removeObject(forKey: Self.systemDefaultsKey)
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .system: L10n.text("language.system")
-        case .english: L10n.text("language.english")
-        case .simplifiedChinese: L10n.text("language.simplified_chinese")
-        }
-    }
-}
-
 @MainActor
 final class Preferences: ObservableObject {
+    static let allowedDisplayDays = 0...14
     private enum Key {
         static let selectedCalendarIDs = "selectedCalendarIDs"
         static let lookAheadHours = "lookAheadHours"
-        static let upcomingWhileCurrentHours = "upcomingWhileCurrentHours"
         static let showsCurrentEvent = "showsCurrentEvent"
-        static let appearance = "appearance"
         static let settings = "appSettings.v1"
     }
 
@@ -75,10 +16,8 @@ final class Preferences: ObservableObject {
         var schemaVersion = 1
         var selectedCalendarIDs: Set<String>
         var lookAheadHours: Int
-        var upcomingWhileCurrentHours: Int
         var showsCurrentEvent: Bool
-        var appearance: AppAppearance
-        var appLanguage: AppLanguage
+        var showsAllDayEvents: Bool?
     }
 
     @Published var selectedCalendarIDs: Set<String> {
@@ -89,57 +28,59 @@ final class Preferences: ObservableObject {
         didSet { persist() }
     }
 
-    @Published var upcomingWhileCurrentHours: Int {
-        didSet { persist() }
+    var displayRangeDays: Int {
+        get { min(max((lookAheadHours + 23) / 24, Self.allowedDisplayDays.lowerBound), Self.allowedDisplayDays.upperBound) }
+        set { lookAheadHours = min(max(newValue, Self.allowedDisplayDays.lowerBound), Self.allowedDisplayDays.upperBound) * 24 }
     }
 
     @Published var showsCurrentEvent: Bool {
         didSet { persist() }
     }
 
-    @Published var appearance: AppAppearance {
+    @Published var showsAllDayEvents: Bool {
         didSet { persist() }
-    }
-
-    @Published var appLanguage: AppLanguage {
-        didSet {
-            appLanguage.persist(in: defaults)
-            persist()
-        }
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let settings = Self.loadSettings(from: defaults)
         selectedCalendarIDs = settings.selectedCalendarIDs
-        lookAheadHours = min(max(settings.lookAheadHours, 1), 72)
-        upcomingWhileCurrentHours = min(max(settings.upcomingWhileCurrentHours, 1), 72)
+        let storedHours = min(max(settings.lookAheadHours, 0), Self.allowedDisplayDays.upperBound * 24)
+        lookAheadHours = ((storedHours + 23) / 24) * 24
         showsCurrentEvent = settings.showsCurrentEvent
-        appearance = settings.appearance
-        appLanguage = settings.appLanguage
+        showsAllDayEvents = settings.showsAllDayEvents ?? true
+        // Retire the app's former overrides without changing global preferences.
+        defaults.removeObject(forKey: "appearance")
+        defaults.removeObject(forKey: "appLanguage")
+        defaults.removeObject(forKey: "AppleLanguages")
         persist()
     }
 
-    func toggleCalendar(_ id: String) {
-        if selectedCalendarIDs.contains(id) {
-            selectedCalendarIDs.remove(id)
-        } else {
-            selectedCalendarIDs.insert(id)
-        }
+    /// An empty selection means every calendar is shown.
+    func isCalendarSelected(_ id: String) -> Bool {
+        selectedCalendarIDs.isEmpty || selectedCalendarIDs.contains(id)
     }
 
-    func selectAll(_ ids: [String]) {
-        selectedCalendarIDs = Set(ids)
+    /// Toggles one calendar. The implicit "all calendars" selection is made
+    /// explicit first, and the last selected calendar cannot be turned off.
+    func toggleCalendar(_ id: String, availableIDs: [String]) {
+        var selection = selectedCalendarIDs.isEmpty ? Set(availableIDs) : selectedCalendarIDs
+        if selection.contains(id) {
+            guard selection.count > 1 else { return }
+            selection.remove(id)
+        } else {
+            selection.insert(id)
+        }
+        // One assignment means one persist and one refresh.
+        selectedCalendarIDs = selection
     }
 
     private func persist() {
         let settings = StoredSettings(
             selectedCalendarIDs: selectedCalendarIDs,
             lookAheadHours: lookAheadHours,
-            upcomingWhileCurrentHours: upcomingWhileCurrentHours,
             showsCurrentEvent: showsCurrentEvent,
-            appearance: appearance,
-            appLanguage: appLanguage
+            showsAllDayEvents: showsAllDayEvents
         )
         if let data = try? JSONEncoder().encode(settings) {
             defaults.set(data, forKey: Key.settings)
@@ -153,17 +94,12 @@ final class Preferences: ObservableObject {
             return settings
         }
         let lookAhead = defaults.integer(forKey: Key.lookAheadHours)
-        let upcoming = defaults.integer(forKey: Key.upcomingWhileCurrentHours)
         return StoredSettings(
             selectedCalendarIDs: Set(defaults.stringArray(forKey: Key.selectedCalendarIDs) ?? []),
             lookAheadHours: lookAhead == 0 ? 24 : lookAhead,
-            upcomingWhileCurrentHours: upcoming == 0 ? 5 : upcoming,
             showsCurrentEvent: defaults.object(forKey: Key.showsCurrentEvent) == nil
                 ? true
-                : defaults.bool(forKey: Key.showsCurrentEvent),
-            appearance: defaults.string(forKey: Key.appearance)
-                .flatMap(AppAppearance.init(rawValue:)) ?? .system,
-            appLanguage: AppLanguage.stored(in: defaults)
+                : defaults.bool(forKey: Key.showsCurrentEvent)
         )
     }
 }

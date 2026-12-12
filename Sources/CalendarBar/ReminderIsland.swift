@@ -78,6 +78,8 @@ private struct IslandSurfaceShape: Shape {
 private struct ReminderIslandView: View {
     @ObservedObject var model: ReminderIslandModel
     let onJoinMeeting: (URL) -> Void
+    let onDismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -93,14 +95,20 @@ private struct ReminderIslandView: View {
                     Circle()
                         .fill(Color(nsColor: reminder.event.calendarColor.nsColor))
                         .frame(width: 8, height: 8)
+                        .accessibilityHidden(true)
 
                     Text(reminder.event.title)
+                        .foregroundStyle(.white)
                         .lineLimit(1)
+                        .help(reminder.event.title)
 
                     Text("•")
+                        .accessibilityHidden(true)
 
                     Text(reminderRelativeText(reminder))
                         .lineLimit(1)
+                        .fixedSize()
+                        .layoutPriority(1)
 
                     if let meetingURL = reminder.event.meetingURL {
                         Button {
@@ -115,17 +123,26 @@ private struct ReminderIslandView: View {
                         .help(L10n.text("action.join_meeting"))
                         .accessibilityLabel(L10n.text("action.join_meeting"))
                     }
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .help(L10n.text("action.dismiss_reminder"))
+                    .accessibilityLabel(L10n.text("action.dismiss_reminder"))
                 }
                 .font(.body)
-                .foregroundStyle(.white.opacity(0.68))
+                .foregroundStyle(.white.opacity(0.85))
                 .padding(.horizontal, ReminderIslandLayout.horizontalMargin)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, model.topInset + 2)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .opacity(Double(model.contentProgress))
-                .scaleEffect(0.97 + 0.03 * model.contentProgress, anchor: .top)
-                .offset(y: -4 * (1 - model.contentProgress))
+                .scaleEffect(reduceMotion ? 1 : 0.97 + 0.03 * model.contentProgress, anchor: .top)
+                .offset(y: reduceMotion ? 0 : -4 * (1 - model.contentProgress))
             }
         }
         .background(Color.clear)
@@ -137,14 +154,12 @@ private func reminderRelativeText(_ reminder: ScheduledReminder, now: Date = Dat
         return L10n.format(
             "reminder.remaining_format",
             TimelineFormatter.menuBarDuration(
-                reminder.event.endDate.timeIntervalSince(now),
-                usesPlural: true
+                reminder.event.endDate.timeIntervalSince(now)
             )
         )
     }
     return TimelineFormatter.menuBarDuration(
-        reminder.event.startDate.timeIntervalSince(now),
-        usesPlural: false
+        reminder.event.startDate.timeIntervalSince(now)
     )
 }
 
@@ -214,7 +229,8 @@ final class ReminderIslandController {
                 onJoinMeeting: { [weak self] url in
                     self?.onJoinMeeting(url)
                     self?.dismiss()
-                }
+                },
+                onDismiss: { [weak self] in self?.dismiss() }
             )
         )
         panel.contentView?.wantsLayer = true
@@ -243,27 +259,35 @@ final class ReminderIslandController {
         panel.orderFrontRegardless()
         startSwipeMonitoring()
 
-        // Width leads height slightly, producing an organic stretch rather
-        // than scaling the complete window as a single rigid rectangle.
-        withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.50)) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             model.surfaceWidthProgress = 1
-        }
-
-        transitionTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !Task.isCancelled, let self, self.current?.id == reminder.id else { return }
-            withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.46)) {
-                self.model.surfaceHeightProgress = 1
+            model.surfaceHeightProgress = 1
+            model.contentProgress = 1
+        } else {
+            // Width leads height slightly, producing an organic stretch rather
+            // than scaling the complete window as a single rigid rectangle.
+            withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.50)) {
+                model.surfaceWidthProgress = 1
             }
 
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled, self.current?.id == reminder.id else { return }
-            withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)) {
-                self.model.contentProgress = 1
+            transitionTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(20))
+                guard !Task.isCancelled, let self, self.current?.id == reminder.id else { return }
+                withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.46)) {
+                    self.model.surfaceHeightProgress = 1
+                }
+
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, self.current?.id == reminder.id else { return }
+                withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)) {
+                    self.model.contentProgress = 1
+                }
+                self.transitionTask = nil
             }
-            self.transitionTask = nil
         }
 
+        // VoiceOver users can dismiss explicitly after reviewing the reminder.
+        guard !NSWorkspace.shared.isVoiceOverEnabled else { return }
         hideTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled else { return }
@@ -279,6 +303,11 @@ final class ReminderIslandController {
         hideTask = nil
         transitionTask = nil
         stopSwipeMonitoring()
+
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            finishDismissal()
+            return
+        }
 
         let remainingTravel = max(model.surfaceWidthProgress, model.surfaceHeightProgress)
         let widthDuration = max(0.18, 0.50 * Double(remainingTravel))
@@ -351,7 +380,7 @@ final class ReminderIslandController {
             + textWidth(reminderRelativeText(reminder), font: font)
         // Dot + the three 8pt gaps between the four visible elements.
         let meetingControlWidth: CGFloat = reminder.event.meetingURL == nil ? 0 : 24 + 8
-        return 8 + textWidths + 3 * 8 + meetingControlWidth
+        return 8 + textWidths + 3 * 8 + meetingControlWidth + 24 + 8
     }
 
     private func textWidth(_ text: String, font: NSFont) -> CGFloat {

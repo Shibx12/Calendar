@@ -6,7 +6,6 @@
 "permission.open_settings" = "Open System Settings";
 
 "action.refresh_calendar" = "Refresh Calendars";
-"action.settings" = "Settings";
 "action.quit" = "Quit CalendarBar";
 "action.open_in_calendar" = "Open in Apple Calendar";
 "action.join_meeting" = "Join Meeting";
@@ -27,30 +26,21 @@
 "event.accessibility_format" = "%1$@%2$@, %3$@%4$@";
 
 "settings.calendars" = "Calendars";
-"settings.select_all" = "Select All";
 "settings.selected" = "Selected";
 "settings.not_selected" = "Not selected";
-"settings.display" = "Display";
-"settings.appearance" = "Appearance";
-"settings.language" = "Language";
-"settings.future_event_range" = "Future event range";
-"settings.hours" = "hours";
-"settings.show_next_event" = "Show next event";
+"settings.general" = "General";
+"settings.display_range" = "Display range";
+"settings.day" = "Day";
+"settings.days" = "Days";
 "settings.show_current_event" = "Show current event";
-"settings.system" = "System";
 "settings.launch_at_login" = "Launch at login";
 
-"appearance.system" = "Follow System";
-"appearance.light" = "Light";
-"appearance.dark" = "Dark";
 
-"language.system" = "Follow System";
-"language.english" = "English";
-"language.simplified_chinese" = "简体中文";
 
 "status.calendar_access" = "Calendar access";
 "status.free" = "Free";
-"status.free_tooltip" = "No events in the next %lld hours";
+"status.free_tooltip" = "No events in the next %lld days";
+"status.free_tooltip_one_day" = "No events in the next day";
 
 "duration.now" = "now";
 "duration.minutes" = "%lldm";
@@ -59,3 +49,14 @@
 "event.remaining_format" = "%1$@ %2$@ left";
 "event.upcoming_format" = "%1$@ in %2$@";
 "reminder.remaining_format" = "%@ left";
+
+"action.dismiss_reminder" = "Dismiss Reminder";
+"settings.login_approval" = "Allow CalendarBar in System Settings → General → Login Items & Extensions.";
+"settings.refresh_error" = "Calendars could not be refreshed: %@";
+"settings.decrease_range" = "Decrease display range";
+"settings.increase_range" = "Increase display range";
+"settings.refreshing" = "Refreshing calendars…";
+"settings.refresh_success" = "Calendars refreshed";
+"settings.refresh_failed" = "Calendars could not be refreshed";
+
+"settings.show_all_day_events" = "Show whole day events";

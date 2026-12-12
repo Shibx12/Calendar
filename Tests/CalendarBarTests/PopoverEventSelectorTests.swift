@@ -106,6 +106,30 @@ final class PopoverEventSelectorTests: XCTestCase {
         XCTAssertEqual(selection.map(\.id), ["inside"])
     }
 
+    func testOngoingEventFromEarlierDayIsListedUnderToday() {
+        let today = calendar.startOfDay(for: now)
+        let overnight = event(
+            id: "overnight",
+            start: today.addingTimeInterval(-3_600),
+            end: now.addingTimeInterval(3_600)
+        )
+        let tomorrow = event(
+            id: "tomorrow",
+            start: today.addingTimeInterval(30 * 3_600),
+            end: today.addingTimeInterval(31 * 3_600)
+        )
+
+        let sections = PopoverEventSelector.sections(
+            from: [overnight, tomorrow],
+            now: now,
+            until: now.addingTimeInterval(48 * 3_600),
+            calendar: calendar
+        )
+
+        XCTAssertEqual(sections.map(\.day), [today, today.addingTimeInterval(86_400)])
+        XCTAssertEqual(sections.map { $0.events.map(\.id) }, [["overnight"], ["tomorrow"]])
+    }
+
     private func event(
         id: String,
         start: Date,

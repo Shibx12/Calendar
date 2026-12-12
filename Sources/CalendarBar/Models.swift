@@ -2,6 +2,7 @@ import Foundation
 
 enum AppLayout {
     static let popoverWidth: CGFloat = 300
+    static let pageFooterHeight: CGFloat = 34
 }
 
 struct EventColor: Equatable, Sendable {
@@ -54,22 +55,29 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
         self.meetingURL = meetingURL
         self.calendarAlarmDates = calendarAlarmDates
     }
+
+    /// Chronological order shared by the repository and the selectors.
+    static func startsBefore(_ lhs: CalendarEvent, _ rhs: CalendarEvent) -> Bool {
+        if lhs.startDate == rhs.startDate { return lhs.endDate < rhs.endDate }
+        return lhs.startDate < rhs.startDate
+    }
 }
 
 enum AppleCalendarLink {
+    /// `yyyyMMdd'T'HHmmss'Z'` in UTC. A value-type format style avoids
+    /// building a DateFormatter on every click.
+    private static let occurrenceFormat = Date.ISO8601FormatStyle(
+        dateSeparator: .omitted,
+        timeSeparator: .omitted
+    )
+
     static func eventURL(for event: CalendarEvent) -> URL? {
         guard !event.calendarItemIdentifier.isEmpty else { return nil }
-
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
 
         var components = URLComponents()
         components.scheme = "ical"
         components.host = "ekevent"
-        components.path = "/\(formatter.string(from: event.startDate))/\(event.calendarItemIdentifier)"
+        components.path = "/\(event.startDate.formatted(occurrenceFormat))/\(event.calendarItemIdentifier)"
         components.queryItems = [
             URLQueryItem(name: "method", value: "show"),
             URLQueryItem(name: "options", value: "more")
@@ -94,7 +102,7 @@ struct CalendarSnapshot: Equatable, Sendable {
     let events: [CalendarEvent]
 }
 
-struct DayEvents: Identifiable, Sendable {
+struct DayEvents: Identifiable, Equatable, Sendable {
     let day: Date
     let events: [CalendarEvent]
     var id: Date { day }
@@ -143,7 +151,7 @@ enum TimelineFormatter {
         )
     }
 
-    static func menuBarDuration(_ interval: TimeInterval, usesPlural _: Bool) -> String {
+    static func menuBarDuration(_ interval: TimeInterval) -> String {
         let value = minutes(from: interval)
         if value > 90 {
             let hours = value / 60
@@ -171,13 +179,13 @@ enum TimelineFormatter {
             return L10n.format(
                 "event.remaining_format",
                 title,
-                menuBarDuration(event.endDate.timeIntervalSince(now), usesPlural: true)
+                menuBarDuration(event.endDate.timeIntervalSince(now))
             )
         }
         return L10n.format(
             "event.upcoming_format",
             title,
-            menuBarDuration(event.startDate.timeIntervalSince(now), usesPlural: false)
+            menuBarDuration(event.startDate.timeIntervalSince(now))
         )
     }
 }
